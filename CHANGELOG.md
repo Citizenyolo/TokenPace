@@ -6,6 +6,14 @@ Release entries retain their historical wording. For current behavior and explic
 corrections to older parsing/observation descriptions, see the
 [architecture audit notes](docs/architecture.md#documentation-audit-corrections).
 
+## [Unreleased]
+
+### Fixed
+
+- Keep Gemini quotas fresh when Antigravity's `/usage` response omits Claude and GPT quotas. The large widget shows `Quota unavailable` for the missing group and clears its previous values.
+- Track reset expiry per model group so an expired reset only marks the affected group stale.
+- Block browser launches from background Agy quota checks and stop the check when Agy asks to sign in. To renew the session, open Agy in Terminal.
+
 ## [1.2.1] - 2026-11-25
 
 ### Fixed
