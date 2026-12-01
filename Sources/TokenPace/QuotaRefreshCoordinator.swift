@@ -95,7 +95,7 @@ final class QuotaRefreshCoordinator {
                 self.failures = 0
                 self.retryAt = nil
                 self.nextPoll = completed.addingTimeInterval(QuotaPolicy.pollInterval)
-                self.resetAt = data.buckets.compactMap { QuotaPolicy.resetDate($0.1) }
+                self.resetAt = data.resetTimes.compactMap { QuotaPolicy.resetDate($0) }
                     .min()?.addingTimeInterval(60)
             } else {
                 self.failures += 1

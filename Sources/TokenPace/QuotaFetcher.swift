@@ -5,6 +5,15 @@ import OSLog
 struct QuotaFetcher {
     private static let logger = Logger(subsystem: "io.github.citizenyolo.TokenPace", category: "quota")
 
+    // Agy can start interactive OAuth in print mode after silent auth fails.
+    // Block the macOS browser opener for the CLI and its descendants.
+    private static let backgroundProfile = """
+    (version 1)
+    (allow default)
+    (deny process-exec (literal "/usr/bin/open"))
+    (deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.lsd.open"))
+    """
+
     private static func reject(_ reason: String) -> QuotaData? {
         logger.error("Quota refresh rejected: \(reason, privacy: .public)")
         return nil
@@ -17,41 +26,45 @@ struct QuotaFetcher {
 
     static func fetchQuota(executable: URL, timeout: TimeInterval = QuotaPolicy.fetchTimeout) -> QuotaData? {
         let task = Process()
-        task.executableURL = executable
-        task.arguments = ["--output-format", "json", "-p", "/usage"]
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        task.arguments = ["-p", backgroundProfile, executable.path, "--output-format", "json", "-p", "/usage"]
 
-        // Drain stdout without pipe-buffer deadlocks; cap both runtime and output size.
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = FileHandle.nullDevice
+        // Drain both streams. Only parsed quota and fixed error messages leave this function.
+        let stdout = Pipe()
+        let stderr = Pipe()
+        task.standardOutput = stdout
+        task.standardError = stderr
         task.standardInput = FileHandle.nullDevice
         let output = QuotaOutputBuffer()
-        pipe.fileHandleForReading.readabilityHandler = { handle in
-            output.drain(handle)
-        }
+        let diagnostics = QuotaOutputBuffer(stopOn: "Authentication required")
+        stdout.fileHandleForReading.readabilityHandler = { output.drain($0) }
+        stderr.fileHandleForReading.readabilityHandler = { diagnostics.drain($0) }
         defer {
-            pipe.fileHandleForReading.readabilityHandler = nil
-            try? pipe.fileHandleForReading.close()
-            try? pipe.fileHandleForWriting.close()
+            for pipe in [stdout, stderr] {
+                pipe.fileHandleForReading.readabilityHandler = nil
+                try? pipe.fileHandleForReading.close()
+                try? pipe.fileHandleForWriting.close()
+            }
         }
         do {
             try task.run()
-            try? pipe.fileHandleForWriting.close()
+            try? stdout.fileHandleForWriting.close()
+            try? stderr.fileHandleForWriting.close()
             let deadline = ProcessInfo.processInfo.systemUptime + timeout
-            while (task.isRunning || !output.finished) && ProcessInfo.processInfo.systemUptime < deadline && !output.overflow {
+            while (task.isRunning || !output.finished || !diagnostics.finished)
+                    && ProcessInfo.processInfo.systemUptime < deadline
+                    && !output.overflow && !diagnostics.overflow && !diagnostics.matched {
                 Thread.sleep(forTimeInterval: 0.02)
             }
-            guard !task.isRunning, output.finished, !output.overflow else {
-                // Kill only the child owned by this fetch, including a SIGTERM-resistant CLI.
-                if task.isRunning {
-                    kill(task.processIdentifier, SIGKILL)
-                    task.waitUntilExit()
-                }
-                return reject(output.overflow ? "CLI output exceeded limit" : "CLI timeout")
+            let completed = !task.isRunning && output.finished && diagnostics.finished
+            if !completed, task.isRunning {
+                kill(task.processIdentifier, SIGKILL)
             }
             task.waitUntilExit()
-            pipe.fileHandleForReading.readabilityHandler = nil
-            guard task.terminationStatus == 0, !output.overflow else { return reject("CLI exited unsuccessfully") }
+            guard !diagnostics.matched else { return reject("CLI authentication required") }
+            guard !output.overflow, !diagnostics.overflow else { return reject("CLI output exceeded limit") }
+            guard completed else { return reject("CLI timeout") }
+            guard task.terminationStatus == 0 else { return reject("CLI exited unsuccessfully") }
             return parse(output.data, fetchedAt: Date())
         } catch {
             return reject("CLI launch failed")
@@ -63,61 +76,47 @@ struct QuotaFetcher {
             let usageResponse = try JSONDecoder().decode(UsageResponse.self, from: data)
             guard usageResponse.status == "SUCCESS", usageResponse.command.name == "usage" else { return reject("invalid response envelope") }
             
-            var result = QuotaData(
-                geminiWeeklyRemaining: 0, geminiWeeklyResetTime: "",
-                gemini5hRemaining: 0, gemini5hResetTime: "",
-                claudeWeeklyRemaining: 0, claudeWeeklyResetTime: "",
-                claude5hRemaining: 0, claude5hResetTime: ""
-            )
-            
-            var seen = Set<String>()
-            let required = Set(["gemini-weekly", "gemini-5h", "3p-weekly", "3p-5h"])
+            let bucketIDs = [
+                "Gemini Models": ["gemini-weekly", "gemini-5h"],
+                "Claude and GPT models": ["3p-weekly", "3p-5h"]
+            ]
+            let recognizedIDs = Set(bucketIDs.values.flatMap { $0 })
+            var required = Set<String>()
+            var buckets: [String: UsageBucket] = [:]
             for group in usageResponse.command.data.groups {
-                for bucket in group.buckets where required.contains(bucket.id) {
-                    let expectedGroup = bucket.id.hasPrefix("gemini-") ? "Gemini Models" : "Claude and GPT models"
-                    guard group.name == expectedGroup, seen.insert(bucket.id).inserted,
-                          let fraction = bucket.remaining_fraction else { return reject("missing, duplicate or misplaced bucket") }
-                    guard fraction.isFinite, (0...1).contains(fraction) else {
-                        return reject("invalid quota fraction")
+                let expected = bucketIDs[group.name] ?? []
+                required.formUnion(expected)
+                for bucket in group.buckets where recognizedIDs.contains(bucket.id) {
+                    guard expected.contains(bucket.id), buckets[bucket.id] == nil,
+                          let fraction = bucket.remaining_fraction, (0...1).contains(fraction) else {
+                        return reject("invalid, duplicate or misplaced bucket")
                     }
                     if bucket.disabled == true {
-                        guard bucket.id.hasSuffix("-5h") else {
-                            return reject("invalid disabled bucket")
-                        }
+                        guard bucket.id.hasSuffix("-5h") else { return reject("invalid disabled bucket") }
                     } else if bucket.reset_time == nil {
                         return reject("active bucket is missing reset time")
                     }
-                }
-                if group.name == "Gemini Models" {
-                    for bucket in group.buckets {
-                        if bucket.id == "gemini-weekly" {
-                            result.geminiWeeklyRemaining = bucket.remaining_fraction ?? 0
-                            result.geminiWeeklyResetTime = bucket.reset_time ?? ""
-                        } else if bucket.id == "gemini-5h" {
-                            result.gemini5hRemaining = bucket.remaining_fraction ?? 0
-                            result.gemini5hDisabled = bucket.disabled
-                            result.gemini5hResetTime = bucket.disabled == true ? "" : bucket.reset_time ?? ""
-                        }
-                    }
-                } else if group.name == "Claude and GPT models" {
-                    for bucket in group.buckets {
-                        if bucket.id == "3p-weekly" {
-                            result.claudeWeeklyRemaining = bucket.remaining_fraction ?? 0
-                            result.claudeWeeklyResetTime = bucket.reset_time ?? ""
-                        } else if bucket.id == "3p-5h" {
-                            result.claude5hRemaining = bucket.remaining_fraction ?? 0
-                            result.claude5hDisabled = bucket.disabled
-                            result.claude5hResetTime = bucket.disabled == true ? "" : bucket.reset_time ?? ""
-                        }
-                    }
+                    buckets[bucket.id] = bucket
                 }
             }
-            
-            guard seen == required, result.isValid(at: fetchedAt) else { return reject("incomplete or implausible quota snapshot") }
-            result.fetchedAt = fetchedAt
-            result.producerRevision = QuotaBuildIdentity.revision
+
+            guard !required.isEmpty, Set(buckets.keys) == required else { return reject("incomplete quota group") }
+            let gemini5h = buckets["gemini-5h"]
+            let claude5h = buckets["3p-5h"]
+            let result = QuotaData(
+                geminiWeeklyRemaining: buckets["gemini-weekly"]?.remaining_fraction,
+                geminiWeeklyResetTime: buckets["gemini-weekly"]?.reset_time,
+                gemini5hRemaining: gemini5h?.remaining_fraction,
+                gemini5hResetTime: gemini5h?.disabled == true ? "" : gemini5h?.reset_time,
+                claudeWeeklyRemaining: buckets["3p-weekly"]?.remaining_fraction,
+                claudeWeeklyResetTime: buckets["3p-weekly"]?.reset_time,
+                claude5hRemaining: claude5h?.remaining_fraction,
+                claude5hResetTime: claude5h?.disabled == true ? "" : claude5h?.reset_time,
+                fetchedAt: fetchedAt, producerRevision: QuotaBuildIdentity.revision,
+                gemini5hDisabled: gemini5h?.disabled, claude5hDisabled: claude5h?.disabled
+            )
+            guard result.isValid(at: fetchedAt) else { return reject("implausible quota snapshot") }
             return result
-            
         } catch {
             return reject("JSON decoding failed")
         }
@@ -126,7 +125,15 @@ struct QuotaFetcher {
 
 private final class QuotaOutputBuffer {
     private let lock = NSLock()
+    private let stopPattern: Data?
     private var bytes = Data()
+    private var foundPattern = false
+
+    init(stopOn text: String? = nil) {
+        stopPattern = text.map { Data($0.utf8) }
+    }
+
+    var matched: Bool { lock.lock(); defer { lock.unlock() }; return foundPattern }
     private var exceeded = false
     private var eof = false
     var finished: Bool { lock.lock(); defer { lock.unlock() }; return eof }
@@ -143,6 +150,8 @@ private final class QuotaOutputBuffer {
 
     private func appendLocked(_ data: Data) {
         if bytes.count + data.count > 1_048_576 { exceeded = true }
-        if !exceeded { bytes.append(data) }
+        guard !exceeded else { return }
+        bytes.append(data)
+        if let stopPattern, !foundPattern { foundPattern = bytes.range(of: stopPattern) != nil }
     }
 }

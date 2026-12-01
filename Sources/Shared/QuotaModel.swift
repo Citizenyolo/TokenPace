@@ -1,54 +1,82 @@
 import Foundation
 
 struct QuotaData: Codable, Equatable {
-    var geminiWeeklyRemaining: Double
-    var geminiWeeklyResetTime: String
-    var gemini5hRemaining: Double
-    var gemini5hResetTime: String
-    
-    var claudeWeeklyRemaining: Double
-    var claudeWeeklyResetTime: String
-    var claude5hRemaining: Double
-    var claude5hResetTime: String
+    // Preserve the cache keys used by earlier versions. An absent group has no values.
+    var geminiWeeklyRemaining: Double? = nil
+    var geminiWeeklyResetTime: String? = nil
+    var gemini5hRemaining: Double? = nil
+    var gemini5hResetTime: String? = nil
+    var claudeWeeklyRemaining: Double? = nil
+    var claudeWeeklyResetTime: String? = nil
+    var claude5hRemaining: Double? = nil
+    var claude5hResetTime: String? = nil
+
     var fetchedAt: Date? = nil
     var producerRevision: String? = nil
-    // Optional for backward-compatible decoding of existing local snapshots.
     var gemini5hDisabled: Bool? = nil
     var claude5hDisabled: Bool? = nil
 
-    var buckets: [(Double, String, TimeInterval)] {
-        var active = [(geminiWeeklyRemaining, geminiWeeklyResetTime, TimeInterval(7 * 24 * 3600)),
-                      (claudeWeeklyRemaining, claudeWeeklyResetTime, TimeInterval(7 * 24 * 3600))]
-        if gemini5hDisabled != true { active.append((gemini5hRemaining, gemini5hResetTime, 5 * 3600)) }
-        if claude5hDisabled != true { active.append((claude5hRemaining, claude5hResetTime, 5 * 3600)) }
-        return active
+    var gemini: QuotaGroup? {
+        guard let geminiWeeklyRemaining, let geminiWeeklyResetTime,
+              let gemini5hRemaining, let gemini5hResetTime else { return nil }
+        return QuotaGroup(weeklyRemaining: geminiWeeklyRemaining, weeklyReset: geminiWeeklyResetTime,
+                          fiveHourRemaining: gemini5hRemaining, fiveHourReset: gemini5hResetTime,
+                          fiveHourDisabled: gemini5hDisabled == true)
     }
 
+    var claude: QuotaGroup? {
+        guard let claudeWeeklyRemaining, let claudeWeeklyResetTime,
+              let claude5hRemaining, let claude5hResetTime else { return nil }
+        return QuotaGroup(weeklyRemaining: claudeWeeklyRemaining, weeklyReset: claudeWeeklyResetTime,
+                          fiveHourRemaining: claude5hRemaining, fiveHourReset: claude5hResetTime,
+                          fiveHourDisabled: claude5hDisabled == true)
+    }
+
+    private var groups: [QuotaGroup] { [gemini, claude].compactMap { $0 } }
+
+    var resetTimes: [String] { groups.flatMap(\.resetTimes) }
+
     func isValid(at date: Date) -> Bool {
-        // A disabled five-hour bucket is legitimate only when its weekly limit is exhausted.
-        // Its fraction may reset while disabled; preserve it without treating it as usable quota.
-        // Its reset is not applicable; never fabricate a five-hour deadline.
-        guard gemini5hRemaining.isFinite, (0...1).contains(gemini5hRemaining),
-              claude5hRemaining.isFinite, (0...1).contains(claude5hRemaining),
-              gemini5hDisabled != true || geminiWeeklyRemaining == 0,
-              claude5hDisabled != true || claudeWeeklyRemaining == 0 else { return false }
-        return buckets.allSatisfy { fraction, reset, duration in
-            guard fraction.isFinite, (0...1).contains(fraction) else { return false }
-            // Agy can report full quota with the Unix epoch in place of a deadline.
-            if reset == QuotaPolicy.noResetTimestamp { return fraction == 1 }
-            guard let end = QuotaPolicy.resetDate(reset) else { return false }
-            return end > date && end.timeIntervalSince(date) <= duration + 60
-        }
+        !groups.isEmpty && groups.allSatisfy { $0.isValid(at: date) }
     }
 
     func isFresh(at date: Date) -> Bool {
+        !groups.isEmpty && groups.allSatisfy { isFresh($0, at: date) }
+    }
+
+    func isFresh(_ group: QuotaGroup, at date: Date) -> Bool {
         guard let fetchedAt, fetchedAt <= date,
               date.timeIntervalSince(fetchedAt) < QuotaPolicy.staleAfter,
-              isValid(at: fetchedAt) else { return false }
-        return buckets.allSatisfy { _, reset, _ in
-            if reset == QuotaPolicy.noResetTimestamp { return true } // Validated above.
-            return QuotaPolicy.resetDate(reset).map { $0 > date } ?? false
+              group.isValid(at: fetchedAt) else { return false }
+        return group.resetTimes.allSatisfy { reset in
+            reset == QuotaPolicy.noResetTimestamp || QuotaPolicy.resetDate(reset).map { $0 > date } == true
         }
+    }
+}
+
+struct QuotaGroup {
+    let weeklyRemaining: Double
+    let weeklyReset: String
+    let fiveHourRemaining: Double
+    let fiveHourReset: String
+    let fiveHourDisabled: Bool
+
+    var resetTimes: [String] { fiveHourDisabled ? [weeklyReset] : [weeklyReset, fiveHourReset] }
+
+    func isValid(at date: Date) -> Bool {
+        guard (0...1).contains(fiveHourRemaining),
+              validBucket(weeklyRemaining, reset: weeklyReset, duration: 7 * 24 * 3600, at: date) else { return false }
+        // A disabled five-hour bucket can retain a fraction but has no active reset.
+        if fiveHourDisabled { return weeklyRemaining == 0 }
+        return validBucket(fiveHourRemaining, reset: fiveHourReset, duration: 5 * 3600, at: date)
+    }
+
+    private func validBucket(_ fraction: Double, reset: String, duration: TimeInterval, at date: Date) -> Bool {
+        guard (0...1).contains(fraction) else { return false }
+        // Full quota can use the Unix epoch in place of a deadline.
+        if reset == QuotaPolicy.noResetTimestamp { return fraction == 1 }
+        guard let end = QuotaPolicy.resetDate(reset) else { return false }
+        return end > date && end.timeIntervalSince(date) <= duration + 60
     }
 }
 
@@ -65,8 +93,8 @@ enum QuotaPolicy {
     static let fetchTimeout: TimeInterval = 30
     static let noResetTimestamp = "1970-01-01T00:00:00Z"
 
-    static func resetDate(_ value: String) -> Date? {
-        guard value != noResetTimestamp else { return nil }
+    static func resetDate(_ value: String?) -> Date? {
+        guard let value, value != noResetTimestamp else { return nil }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let date = formatter.date(from: value) { return date }
@@ -78,7 +106,7 @@ enum QuotaPolicy {
         let end = now.addingTimeInterval(120 * 60)
         var dates = (0..<120).map { now.addingTimeInterval(Double($0) * 60) }
         if let data {
-            let transitions = data.buckets.compactMap { resetDate($0.1) }
+            let transitions = data.resetTimes.compactMap { resetDate($0) }
                 + (data.fetchedAt.map { [$0.addingTimeInterval(staleAfter)] } ?? [])
             dates += transitions.filter { $0 > now && $0 <= end }
         }

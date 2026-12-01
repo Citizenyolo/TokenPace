@@ -48,8 +48,10 @@ see [Contributing](CONTRIBUTING.md#build-without-installing).
   green above +2 percentage points, blue within ±2, red below −2, after rounding.
   It is not a measured tokens-per-minute burn rate or a time-left prediction.
 - **Data stale** means the last successful local read is at least five minutes old
-  or a reported reset has expired. Last known percentages remain visible; pacing
-  is hidden. Missing or invalid data shows an unavailable message.
+  or a reset in that group has expired. Last known percentages remain visible
+  and pacing is hidden. Groups absent from a successful read show **Quota unavailable**.
+  Background reads use the existing Agy session. If it needs sign-in, open Agy
+  in Terminal to authenticate.
 - Reads normally occur four minutes after a successful publication, with additional
   startup, activity, reset and connectivity-recovery triggers. Failed reads use
   bounded retries; a reset never fabricates fresh 100% quota.
