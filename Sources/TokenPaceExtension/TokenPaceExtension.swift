@@ -126,112 +126,10 @@ struct TokenPaceEntryView : View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let d = entry.data, d.isValid(at: d.fetchedAt ?? entry.date) {
-                let fresh = d.isFresh(at: entry.date)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(fresh ? "GEMINI MODELS (ANTIGRAVITY)" : "GEMINI MODELS (ANTIGRAVITY) · STALE").bold()
-                    
-                    VStack(alignment: .leading, spacing: 3) {
-                        Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 3) {
-                            GridRow {
-                                Text("Five Hour Limit Remaining").bold().gridColumnAlignment(.leading)
-                                PercentageColumn {
-                                    PacingIndicator(isFresh: fresh && d.gemini5hDisabled != true, cachedPercentage: d.gemini5hRemaining, resetTimeString: d.gemini5hResetTime, currentDate: entry.date, cycleDurationSeconds: 5 * 3600)
-                                }
-                            }
-                            GridRow {
-                                HStack(spacing: 0) {
-                                    Text("  [")
-                                    QuotaBar(percentage: d.gemini5hDisabled == true ? 0 : d.gemini5hRemaining).opacity(d.gemini5hDisabled == true ? 0.4 : 1)
-                                    Text("] ")
-                                }
-                                PercentageColumn {
-                                    Text(d.gemini5hDisabled == true ? "N/A" : String(format: "%.0f%%", d.gemini5hRemaining * 100)).foregroundColor(.primary).bold()
-                                }
-                            }
-                        }
-                        let refreshInfo = d.gemini5hDisabled == true
-                            ? ("Weekly limit reached", Color.red)
-                            : formatRefreshText(from: d.gemini5hResetTime, currentDate: entry.date)
-                        Text(fresh ? "  " + refreshInfo.0 : "  Data stale").foregroundColor(fresh ? refreshInfo.1 : .secondary)
-                    }
-                    
-                    VStack(alignment: .leading, spacing: 3) {
-                        Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 3) {
-                            GridRow {
-                                Text("Weekly Limit Remaining").bold().gridColumnAlignment(.leading)
-                                PercentageColumn {
-                                    PacingIndicator(isFresh: fresh, cachedPercentage: d.geminiWeeklyRemaining, resetTimeString: d.geminiWeeklyResetTime, currentDate: entry.date, cycleDurationSeconds: 7 * 24 * 3600)
-                                }
-                            }
-                            GridRow {
-                                HStack(spacing: 0) {
-                                    Text("  [")
-                                    QuotaBar(percentage: d.geminiWeeklyRemaining)
-                                    Text("] ")
-                                }
-                                PercentageColumn {
-                                    Text(String(format: "%.0f%%", d.geminiWeeklyRemaining * 100)).foregroundColor(.primary).bold()
-                                }
-                            }
-                        }
-                        let refreshInfo = formatRefreshText(from: d.geminiWeeklyResetTime, currentDate: entry.date)
-                        Text(fresh ? "  " + refreshInfo.0 : "  Data stale").foregroundColor(fresh ? refreshInfo.1 : .secondary)
-                    }
-                }
-                
+            if let data = entry.data, data.isValid(at: data.fetchedAt ?? entry.date) {
+                quotaSection("GEMINI MODELS (ANTIGRAVITY)", group: data.gemini, data: data)
                 if family != .systemMedium {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(fresh ? "CLAUDE AND GPT MODELS" : "CLAUDE AND GPT MODELS · STALE").bold()
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 3) {
-                                GridRow {
-                                    Text("Five Hour Limit Remaining").bold().gridColumnAlignment(.leading)
-                                    PercentageColumn {
-                                        PacingIndicator(isFresh: fresh && d.claude5hDisabled != true, cachedPercentage: d.claude5hRemaining, resetTimeString: d.claude5hResetTime, currentDate: entry.date, cycleDurationSeconds: 5 * 3600)
-                                    }
-                                }
-                                GridRow {
-                                    HStack(spacing: 0) {
-                                        Text("  [")
-                                        QuotaBar(percentage: d.claude5hDisabled == true ? 0 : d.claude5hRemaining).opacity(d.claude5hDisabled == true ? 0.4 : 1)
-                                        Text("] ")
-                                    }
-                                    PercentageColumn {
-                                        Text(d.claude5hDisabled == true ? "N/A" : String(format: "%.0f%%", d.claude5hRemaining * 100)).foregroundColor(.primary).bold()
-                                    }
-                                }
-                            }
-                            let refreshInfo = d.claude5hDisabled == true
-                                ? ("Weekly limit reached", Color.red)
-                                : formatRefreshText(from: d.claude5hResetTime, currentDate: entry.date)
-                            Text(fresh ? "  " + refreshInfo.0 : "  Data stale").foregroundColor(fresh ? refreshInfo.1 : .secondary)
-                        }
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 3) {
-                                GridRow {
-                                    Text("Weekly Limit Remaining").bold().gridColumnAlignment(.leading)
-                                    PercentageColumn {
-                                        PacingIndicator(isFresh: fresh, cachedPercentage: d.claudeWeeklyRemaining, resetTimeString: d.claudeWeeklyResetTime, currentDate: entry.date, cycleDurationSeconds: 7 * 24 * 3600)
-                                    }
-                                }
-                                GridRow {
-                                    HStack(spacing: 0) {
-                                        Text("  [")
-                                        QuotaBar(percentage: d.claudeWeeklyRemaining)
-                                        Text("] ")
-                                    }
-                                    PercentageColumn {
-                                        Text(String(format: "%.0f%%", d.claudeWeeklyRemaining * 100)).foregroundColor(.primary).bold()
-                                    }
-                                }
-                            }
-                            let refreshInfo = formatRefreshText(from: d.claudeWeeklyResetTime, currentDate: entry.date)
-                            Text(fresh ? "  " + refreshInfo.0 : "  Data stale").foregroundColor(fresh ? refreshInfo.1 : .secondary)
-                        }
-                    }
+                    quotaSection("CLAUDE AND GPT MODELS", group: data.claude, data: data)
                 }
             } else {
                 Text("Quota unavailable. Waiting for valid update...")
@@ -242,7 +140,51 @@ struct TokenPaceEntryView : View {
         .padding(.horizontal, 16)
         .padding(.vertical, family == .systemMedium ? 8 : 16)
         .foregroundColor(.primary)
+    }
 
+    private func quotaSection(_ title: String, group: QuotaGroup?, data: QuotaData) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let group {
+                let fresh = data.isFresh(group, at: entry.date)
+                Text(fresh ? title : title + " · STALE").bold()
+                quotaRow("Five Hour Limit Remaining", remaining: group.fiveHourRemaining, reset: group.fiveHourReset,
+                         duration: 5 * 3600, fresh: fresh, disabled: group.fiveHourDisabled)
+                quotaRow("Weekly Limit Remaining", remaining: group.weeklyRemaining, reset: group.weeklyReset,
+                         duration: 7 * 24 * 3600, fresh: fresh)
+            } else {
+                Text(title).bold()
+                Text("Quota unavailable").foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private func quotaRow(_ title: String, remaining: Double, reset: String,
+                          duration: TimeInterval, fresh: Bool, disabled: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 3) {
+                GridRow {
+                    Text(title).bold().gridColumnAlignment(.leading)
+                    PercentageColumn {
+                        PacingIndicator(isFresh: fresh && !disabled, cachedPercentage: remaining,
+                                        resetTimeString: reset, currentDate: entry.date, cycleDurationSeconds: duration)
+                    }
+                }
+                GridRow {
+                    HStack(spacing: 0) {
+                        Text("  [")
+                        QuotaBar(percentage: disabled ? 0 : remaining).opacity(disabled ? 0.4 : 1)
+                        Text("] ")
+                    }
+                    PercentageColumn {
+                        Text(disabled ? "N/A" : String(format: "%.0f%%", remaining * 100)).foregroundColor(.primary).bold()
+                    }
+                }
+            }
+            let refreshInfo = disabled
+                ? ("Weekly limit reached", Color.red)
+                : formatRefreshText(from: reset, currentDate: entry.date)
+            Text(fresh ? "  " + refreshInfo.0 : "  Data stale").foregroundColor(fresh ? refreshInfo.1 : .secondary)
+        }
     }
 }
 

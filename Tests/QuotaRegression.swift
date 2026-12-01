@@ -8,7 +8,7 @@ struct QuotaRegression {
         if !condition() { fatalError(message) }
     }
 
-    static func payload(at date: Date) -> Data {
+    static func payload(at date: Date, onlyGroup: String? = nil) -> Data {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let groups: [[String: Any]] = [
@@ -19,7 +19,8 @@ struct QuotaRegression {
                 ["id": "3p-weekly", "remaining_fraction": 0.24, "reset_time": formatter.string(from: date.addingTimeInterval(604800))],
                 ["id": "3p-5h", "remaining_fraction": 0.13, "reset_time": formatter.string(from: date.addingTimeInterval(18000))]]]
         ]
-        return try! JSONSerialization.data(withJSONObject: ["status": "SUCCESS", "command": ["name": "usage", "data": ["groups": groups]]])
+        let reported = groups.filter { onlyGroup == nil || $0["name"] as? String == onlyGroup }
+        return try! JSONSerialization.data(withJSONObject: ["status": "SUCCESS", "command": ["name": "usage", "data": ["groups": reported]]])
     }
 
     static func editBucket(_ bytes: Data, id: String, edit: (inout [String: Any]) -> Void) throws -> Data {
@@ -66,7 +67,7 @@ struct QuotaRegression {
             }
             let parsed = QuotaFetcher.parse(exhausted, fetchedAt: date)!
             expect(parsed.isFresh(at: date), "either group may disable its five-hour bucket")
-            expect(parsed.buckets.count == 3, "disabled bucket cannot schedule a fictitious reset")
+            expect(parsed.resetTimes.count == 3, "disabled bucket cannot schedule a fictitious reset")
             expect(parsed.isFresh(at: date.addingTimeInterval(299)), "disabled bucket does not immediately expire snapshot")
             expect(!parsed.isFresh(at: date.addingTimeInterval(300)), "disabled snapshot still ages stale")
             let roundtrip = try JSONDecoder().decode(QuotaData.self, from: JSONEncoder().encode(parsed))
@@ -89,7 +90,7 @@ struct QuotaRegression {
                        "disabled bucket accepts and preserves finite nonzero fraction")
                 let cached = try JSONDecoder().decode(QuotaData.self, from: JSONEncoder().encode(nonzeroParsed))
                 expect(cached == nonzeroParsed && cached.isFresh(at: date), "nonzero disabled cache stays valid")
-                expect(cached.buckets.count == 3 && cached.isFresh(at: date.addingTimeInterval(299))
+                expect(cached.resetTimes.count == 3 && cached.isFresh(at: date.addingTimeInterval(299))
                        && !cached.isFresh(at: date.addingTimeInterval(300)),
                        "nonzero disabled snapshot retains stale boundary and excludes irrelevant reset")
                 let inconsistent = try editBucket(nonzeroDisabled, id: "\(prefix)-weekly") { $0["remaining_fraction"] = 0.1 }
@@ -180,10 +181,53 @@ struct QuotaRegression {
         expect(QuotaFetcher.parse(expired, fetchedAt: date) == nil, "an ordinary expired reset is still rejected")
     }
 
+    static func partialQuotaChecks(at date: Date) throws {
+        let geminiOnly = payload(at: date, onlyGroup: "Gemini Models")
+        let gemini = QuotaFetcher.parse(geminiOnly, fetchedAt: date)!
+        expect(gemini.gemini?.weeklyRemaining == 0.42 && gemini.gemini?.fiveHourRemaining == 0.31,
+               "Gemini-only response preserves live fractions")
+        expect(gemini.claude == nil && gemini.isFresh(at: date), "missing Claude/GPT does not make Gemini stale")
+        let claude = QuotaFetcher.parse(payload(at: date, onlyGroup: "Claude and GPT models"), fetchedAt: date)!
+        expect(claude.gemini == nil && claude.claude?.weeklyRemaining == 0.24 && claude.isFresh(at: date),
+               "either complete group can stand alone")
+        expect(QuotaFetcher.parse(payload(at: date, onlyGroup: "Unknown"), fetchedAt: date) == nil,
+               "a response with no recognized quota is unavailable")
+        let malformed = try editBucket(geminiOnly, id: "gemini-5h") { $0.removeValue(forKey: "reset_time") }
+        expect(QuotaFetcher.parse(malformed, fetchedAt: date) == nil, "the only reported group still needs valid buckets")
+
+        var clock = date
+        var completions: [(QuotaData?) -> Void] = []
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = QuotaStore(fileURL: directory.appendingPathComponent("quota.json"))
+        try store.write(QuotaFetcher.parse(payload(at: date), fetchedAt: date)!)
+        let coordinator = QuotaRefreshCoordinator(now: { clock }, fetch: { completions.append($0) },
+                                                  publish: store.write)
+        coordinator.start()
+        completions.removeFirst()(gemini)
+        expect(store.read() == gemini && store.read()?.claude == nil && coordinator.failures == 0,
+               "publication replaces cached quotas for groups no longer reported")
+        clock = date.addingTimeInterval(QuotaPolicy.pollInterval)
+        coordinator.tick()
+        let restored = QuotaFetcher.parse(payload(at: clock), fetchedAt: clock)!
+        completions.removeFirst()(restored)
+        expect(store.read() == restored && store.read()?.claude != nil, "a group can return on the next poll")
+
+        let formatter = ISO8601DateFormatter()
+        let expiry = clock.addingTimeInterval(10)
+        let shortReset = try editBucket(payload(at: clock), id: "3p-5h") {
+            $0["reset_time"] = formatter.string(from: expiry)
+        }
+        let both = QuotaFetcher.parse(shortReset, fetchedAt: clock)!
+        expect(both.isFresh(both.gemini!, at: expiry) && !both.isFresh(both.claude!, at: expiry),
+               "the other group's reset does not mark displayed Gemini quota stale")
+    }
+
     static func main() throws {
         let date = Date(timeIntervalSince1970: 1_800_000_000)
         try disabledQuotaChecks(at: date)
         try noResetQuotaChecks(at: date)
+        try partialQuotaChecks(at: date)
         let bytes = payload(at: date)
         let data = QuotaFetcher.parse(bytes, fetchedAt: date)!
         expect(data.gemini5hRemaining == 0.31 && data.claude5hRemaining == 0.13, "actual fractions preserved")
@@ -374,6 +418,19 @@ struct QuotaRegression {
         expect(Date().timeIntervalSince(start) < 2, "timeout bounded")
         try script("/usr/bin/yes x | /usr/bin/head -c 1500000\n")
         expect(QuotaFetcher.fetchQuota(executable: executable, timeout: 2) == nil, "oversized output bounded without pipe deadlock")
+
+        try script("""
+            /usr/bin/open -h 2>&1 | /usr/bin/grep -q 'Operation not permitted' || exit 1
+            cat <<'JSON'
+            \(liveFixture)
+            JSON
+            """)
+        expect(QuotaFetcher.fetchQuota(executable: executable, timeout: 2)?.gemini5hRemaining == 0.31,
+               "the background profile denies the system browser opener")
+        try script("printf 'Authentication required.\\n' >&2\nexec /bin/sleep 5\n")
+        let authStart = Date()
+        expect(QuotaFetcher.fetchQuota(executable: executable, timeout: 3) == nil, "a sign-in prompt publishes no quota")
+        expect(Date().timeIntervalSince(authStart) < 1.5, "a sign-in request cancels the CLI before timeout")
 
         try script("read line || exit 1\ncat <<'JSON'\n" + liveFixture + "\nJSON\n")
 
