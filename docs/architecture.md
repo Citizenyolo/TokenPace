@@ -16,8 +16,8 @@ Updated 2026-12-01. See the [README](../README.md) for installation and widget u
    and requests a timeline reload. The extension reads `Documents/quota.json`
    relative to its container home.
 
-The cache stores reported quota pairs, `fetchedAt` and an optional
-`producerRevision`. Codable dates are seconds since 2001-01-01 UTC. File
+The owner-only cache stores reported quota pairs, `fetchedAt`, and optional
+`accountEmail` and `producerRevision`. Codable dates are seconds since 2001-01-01 UTC. File
 modification time helps trace writes. The timestamp inside the file controls age.
 See [security boundaries](../SECURITY.md) and [signing](installation.md#installation-sequence).
 

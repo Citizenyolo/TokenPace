@@ -7,7 +7,8 @@ struct Provider: TimelineProvider {
             geminiWeeklyRemaining: 0.8651, geminiWeeklyResetTime: "2026-10-01T15:10:55Z",
             gemini5hRemaining: 0.9199, gemini5hResetTime: "2026-09-30T18:09:47Z",
             claudeWeeklyRemaining: 0.7891, claudeWeeklyResetTime: "2026-10-01T15:10:13Z",
-            claude5hRemaining: 1.0, claude5hResetTime: "2026-09-30T18:15:26Z"
+            claude5hRemaining: 1.0, claude5hResetTime: "2026-09-30T18:15:26Z",
+            accountEmail: "name@example.com"
         ))
     }
 
@@ -125,17 +126,31 @@ struct TokenPaceEntryView : View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if let data = entry.data, data.isValid(at: data.fetchedAt ?? entry.date) {
-                quotaSection("GEMINI MODELS (ANTIGRAVITY)", group: data.gemini, data: data)
-                if family != .systemMedium {
-                    quotaSection("CLAUDE AND GPT MODELS", group: data.claude, data: data)
+                VStack(alignment: .leading, spacing: 10) {
+                    quotaSection("GEMINI MODELS (ANTIGRAVITY)", group: data.gemini, data: data)
+                    if family != .systemMedium {
+                        quotaSection("CLAUDE AND GPT MODELS", group: data.claude, data: data)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+
+                if let email = data.accountEmail {
+                    Spacer(minLength: 5)
+                    Text(verbatim: email)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .truncationMode(.middle)
+                        .privacySensitive()
                 }
             } else {
                 Text("Quota unavailable. Waiting for valid update...")
             }
         }
-        .font(.system(size: 14, weight: .regular, design: .monospaced))
+        .font(.system(size: family == .systemMedium ? 13 : 14, weight: .regular, design: .monospaced))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.horizontal, 16)
         .padding(.vertical, family == .systemMedium ? 8 : 16)
@@ -143,7 +158,7 @@ struct TokenPaceEntryView : View {
     }
 
     private func quotaSection(_ title: String, group: QuotaGroup?, data: QuotaData) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             if let group {
                 let fresh = data.isFresh(group, at: entry.date)
                 Text(fresh ? title : title + " · STALE").bold()
@@ -160,8 +175,8 @@ struct TokenPaceEntryView : View {
 
     private func quotaRow(_ title: String, remaining: Double, reset: String,
                           duration: TimeInterval, fresh: Bool, disabled: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
+            Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 2) {
                 GridRow {
                     Text(title).bold().gridColumnAlignment(.leading)
                     PercentageColumn {

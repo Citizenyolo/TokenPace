@@ -8,6 +8,11 @@ corrections to older parsing/observation descriptions, see the
 
 ## [Unreleased]
 
+### Added
+
+- Show the Google account used for the displayed Antigravity quota at the bottom
+  of the medium and large widgets.
+
 ### Fixed
 
 - Keep Gemini quotas fresh when Antigravity's `/usage` response omits Claude and GPT quotas. The large widget shows `Quota unavailable` for the missing group and clears its previous values.

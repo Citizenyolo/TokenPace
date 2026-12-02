@@ -26,6 +26,11 @@ To authenticate, open Agy interactively in Terminal.
 
 The fetch drains stdout and stderr separately, with a 1 MiB cap per stream
 and a 30-second process deadline. It only terminates the owned process.
+Agy's `--log-file /dev/stderr` delivers diagnostics to the same subprocess pipe.
+TokenPace extracts the email from one unambiguous successful OAuth identity
+in that invocation and attaches it to the quota snapshot. An unknown identity
+leaves valid quotas usable. The widget shows the email at the bottom, including
+when those quotas become stale.
 Unified logs use subsystem `io.github.citizenyolo.TokenPace`, category `quota`,
 and fixed diagnostic messages. Raw CLI output and OAuth URLs stay out of those
 logs. An invalid read or failed atomic write retains the old cache and enters

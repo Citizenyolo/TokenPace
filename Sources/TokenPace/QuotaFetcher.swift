@@ -4,6 +4,9 @@ import OSLog
 
 struct QuotaFetcher {
     private static let logger = Logger(subsystem: "io.github.citizenyolo.TokenPace", category: "quota")
+    private static let authenticatedAccount = try! NSRegularExpression(
+        pattern: #"(?m)^I[0-9]{4} [0-9:.]+ +[0-9]+ server_oauth[.]go:[0-9]+\] OAuth: authenticated successfully as ([A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9-]+(?:[.][A-Za-z0-9-]+)+)[ \t]*\r?$"#
+    )
 
     // Agy can start interactive OAuth in print mode after silent auth fails.
     // Block the macOS browser opener for the CLI and its descendants.
@@ -27,9 +30,11 @@ struct QuotaFetcher {
     static func fetchQuota(executable: URL, timeout: TimeInterval = QuotaPolicy.fetchTimeout) -> QuotaData? {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        task.arguments = ["-p", backgroundProfile, executable.path, "--output-format", "json", "-p", "/usage"]
+        task.arguments = ["-p", backgroundProfile, executable.path, "--log-file", "/dev/stderr",
+                          "--output-format", "json", "-p", "/usage"]
 
-        // Drain both streams. Only parsed quota and fixed error messages leave this function.
+        // Agy writes the account to a diagnostic in the same process that reads quota.
+        // Capture diagnostics in memory. Publish only the validated address and quota.
         let stdout = Pipe()
         let stderr = Pipe()
         task.standardOutput = stdout
@@ -65,7 +70,12 @@ struct QuotaFetcher {
             guard !output.overflow, !diagnostics.overflow else { return reject("CLI output exceeded limit") }
             guard completed else { return reject("CLI timeout") }
             guard task.terminationStatus == 0 else { return reject("CLI exited unsuccessfully") }
-            return parse(output.data, fetchedAt: Date())
+            guard var quota = parse(output.data, fetchedAt: Date()) else { return nil }
+            let log = String(decoding: diagnostics.data, as: UTF8.self)
+            let accounts = Set(authenticatedAccount.matches(in: log, range: NSRange(log.startIndex..., in: log))
+                .compactMap { Range($0.range(at: 1), in: log).map { String(log[$0]) } })
+            if accounts.count == 1 { quota.accountEmail = accounts.first }
+            return quota
         } catch {
             return reject("CLI launch failed")
         }
@@ -126,11 +136,13 @@ struct QuotaFetcher {
 private final class QuotaOutputBuffer {
     private let lock = NSLock()
     private let stopPattern: Data?
+    private let stopLine: Data?
     private var bytes = Data()
     private var foundPattern = false
 
     init(stopOn text: String? = nil) {
         stopPattern = text.map { Data($0.utf8) }
+        stopLine = text.map { Data(("\n" + $0).utf8) }
     }
 
     var matched: Bool { lock.lock(); defer { lock.unlock() }; return foundPattern }
@@ -152,6 +164,8 @@ private final class QuotaOutputBuffer {
         if bytes.count + data.count > 1_048_576 { exceeded = true }
         guard !exceeded else { return }
         bytes.append(data)
-        if let stopPattern, !foundPattern { foundPattern = bytes.range(of: stopPattern) != nil }
+        if let stopPattern, let stopLine, !foundPattern {
+            foundPattern = bytes.starts(with: stopPattern) || bytes.range(of: stopLine) != nil
+        }
     }
 }

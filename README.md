@@ -52,6 +52,8 @@ see [Contributing](CONTRIBUTING.md#build-without-installing).
   and pacing is hidden. Groups absent from a successful read show **Quota unavailable**.
   Background reads use the existing Agy session. If it needs sign-in, open Agy
   in Terminal to authenticate.
+- The email address at the bottom identifies the Google account Agy used for
+  the displayed quota. Stale quotas retain their original account.
 - Reads normally occur four minutes after a successful publication, with additional
   startup, activity, reset and connectivity-recovery triggers. Failed reads use
   bounded retries; a reset never fabricates fresh 100% quota.
