@@ -14,6 +14,9 @@ TokenPace has no direct HTTP client, but executes your authenticated Agy CLI for
 quota retrieval; that CLI can contact upstream services. The host application is
 unsandboxed and publishes quota into the sandboxed widget's container. Relevant
 boundaries include the local CLI executable and authentication, installer/signing,
-container access and cached quota data. TokenPace observes directory write events
+container access and cached quota data. The owner-only cache can include the
+Google account email shown by the widget. TokenPace extracts it from the current
+Agy invocation and does not persist the raw CLI diagnostic stream. It observes
+directory write events
 without reading conversation content. See the
 [data flow and storage guide](docs/architecture.md#data-flow-and-storage).

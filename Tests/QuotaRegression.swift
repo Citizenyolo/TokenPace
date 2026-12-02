@@ -409,7 +409,45 @@ struct QuotaRegression {
         }
         let liveFixture = String(data: payload(at: Date()), encoding: .utf8)!
         try script("cat <<'JSON'\n" + liveFixture + "\nJSON\n")
-        expect(QuotaFetcher.fetchQuota(executable: executable)?.gemini5hRemaining == 0.31, "production process success")
+        let withoutIdentity = QuotaFetcher.fetchQuota(executable: executable)
+        expect(withoutIdentity?.gemini5hRemaining == 0.31, "production process success")
+        expect(withoutIdentity?.accountEmail == nil, "missing identity leaves quota available")
+
+        func fetchWithDiagnostics(_ lines: String) throws -> QuotaData? {
+            try script("""
+                [ "$1" = --log-file ] && [ "$2" = /dev/stderr ] || exit 1
+                cat <<'DIAGNOSTICS' >&2
+                \(lines)
+                DIAGNOSTICS
+                cat <<'JSON'
+                \(liveFixture)
+                JSON
+                """)
+            return QuotaFetcher.fetchQuota(executable: executable)
+        }
+        let firstEmail = "first.account+work@example.com"
+        let secondEmail = "second@example.net"
+        let authPrefix = "I1202 09:00:46.752206       1 server_oauth.go:226] OAuth: authenticated successfully as "
+        let first = try fetchWithDiagnostics(authPrefix + firstEmail)!
+        let second = try fetchWithDiagnostics(authPrefix + secondEmail)!
+        expect(first.accountEmail == firstEmail && second.accountEmail == secondEmail,
+               "each fetch attaches the account reported by that invocation")
+        let ambiguous = try fetchWithDiagnostics(authPrefix + firstEmail + "\n" + authPrefix + secondEmail)
+        expect(ambiguous?.gemini != nil && ambiguous?.accountEmail == nil,
+               "conflicting identity lines do not label a quota")
+        let unrelated = try fetchWithDiagnostics("Authentication failed for \(firstEmail)")
+        expect(unrelated?.gemini != nil && unrelated?.accountEmail == nil,
+               "unrelated email in diagnostics does not label a quota")
+        let pluginNotice = try fetchWithDiagnostics("I1202 09:00:46.752206       1 plugin.go:46] Authentication required by plugin")
+        expect(pluginNotice?.gemini != nil,
+               "an informational diagnostic does not cancel the reported quota")
+        try store.write(first)
+        expect(store.read()?.accountEmail == firstEmail, "the account is written with the quotas")
+        let attributes = try FileManager.default.attributesOfItem(atPath: store.fileURL.path)
+        expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600,
+               "the atomically replaced cache is readable only by the owner")
+        try store.write(withoutIdentity!)
+        expect(store.read()?.accountEmail == nil, "a new response without an account clears the old label")
         try script("cat <<'JSON'\n" + liveFixture + "\nJSON\nexit 1\n")
         expect(QuotaFetcher.fetchQuota(executable: executable) == nil, "nonzero exit cannot fabricate fresh data")
         try script("exec /bin/sleep 5\n")

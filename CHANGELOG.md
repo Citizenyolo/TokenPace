@@ -1,12 +1,21 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
-
 Release entries retain their historical wording. For current behavior and explicit
 corrections to older parsing/observation descriptions, see the
 [architecture audit notes](docs/architecture.md#documentation-audit-corrections).
 
 ## [Unreleased]
+
+### Added
+
+- Show the Google account used for the displayed Antigravity quota at the bottom
+  of the medium and large widgets.
+
+### Changed
+
+- Label the large widget's third-party section `CLAUDE MODELS` and show the
+  email address centered in blue, bold text sized to fit.
+- Show green `Clean Window` for full five-hour quota without a reset deadline.
 
 ### Fixed
 

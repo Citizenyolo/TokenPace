@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct QuotaData: Codable, Equatable {
@@ -15,6 +16,7 @@ struct QuotaData: Codable, Equatable {
     var producerRevision: String? = nil
     var gemini5hDisabled: Bool? = nil
     var claude5hDisabled: Bool? = nil
+    var accountEmail: String? = nil
 
     var gemini: QuotaGroup? {
         guard let geminiWeeklyRemaining, let geminiWeeklyResetTime,
@@ -123,9 +125,19 @@ struct QuotaStore {
     }
 
     func write(_ data: QuotaData) throws {
-        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
-                                               withIntermediateDirectories: true)
-        try JSONEncoder().encode(data).write(to: fileURL, options: .atomic)
+        let files = FileManager.default
+        let parent = fileURL.deletingLastPathComponent()
+        try files.createDirectory(at: parent, withIntermediateDirectories: true)
+        let staging = parent.appendingPathComponent(".quota-\(UUID().uuidString)", isDirectory: true)
+        try files.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: staging) }
+
+        let temporary = staging.appendingPathComponent(fileURL.lastPathComponent)
+        try JSONEncoder().encode(data).write(to: temporary)
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+        guard rename(temporary.path, fileURL.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 }
 

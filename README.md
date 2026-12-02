@@ -1,15 +1,13 @@
 # TokenPace
 
 TokenPace is a native macOS widget for Google Antigravity (Agy) quota. It shows
-remaining five-hour and weekly allowances for **Gemini (Antigravity)** and **Claude/GPT**, plus
+remaining five-hour and weekly allowances for **Gemini (Antigravity)** and **Claude**, plus
 whether your usage is ahead of or behind an even allowance over each cycle.
 The background app has no Dock or menu bar icon.
 
 TokenPace is an independent open-source project, not affiliated with, endorsed
 by or sponsored by Google. Google, Antigravity and Agy are trademarks of their
 respective owners.
-
-![TokenPace Widget Preview](Preview.png)
 
 ## Install
 
@@ -28,7 +26,7 @@ This builds and ad-hoc signs the app and extension, installs to
 `~/Applications/TokenPace.app`, registers the widget and starts a login daemon.
 It replaces an existing TokenPace installation and restarts its processes.
 Then add **TokenPace** from the macOS desktop or Notification Center widget gallery.
-Choose **Medium** for Gemini (Antigravity) only, or **Large** for Gemini (Antigravity) and Claude/GPT.
+Choose **Medium** for Gemini (Antigravity) only, or **Large** for Gemini (Antigravity) and Claude.
 The commands above use current `main`; [v1.2.1](https://github.com/Citizenyolo/TokenPace/releases/tag/v1.2.1)
 is also available as source. No prebuilt or notarized app is included.
 
@@ -38,12 +36,13 @@ see [Contributing](CONTRIBUTING.md#build-without-installing).
 
 ## Read the widget
 
-- **Gemini Models (Antigravity)** is the agentic Gemini allowance reported by Google
+- **Gemini Models** is the agentic Gemini allowance reported by Google
   Antigravity (Agy). It does **not** represent the separate Gemini chat allowance
   included with Google AI Pro.
-- **Remaining quota** and **Resets in** come from Agy's reported fractions and deadlines.
-  A full bucket reported with the Unix epoch as its reset shows `100%` and
-  `Unknown reset time` without a pacing indicator.
+- **5 Hour Limit** and **Weekly Limit** show remaining quota. Their reset
+  countdowns come from Agy. A full five-hour bucket without a reset deadline
+  shows green `Clean Window`. A weekly bucket with the same placeholder shows
+  `Unknown reset time`. Neither placeholder has a pacing indicator.
 - **Pacing** compares remaining quota with an even allowance over the cycle:
   green above +2 percentage points, blue within ±2, red below −2, after rounding.
   It is not a measured tokens-per-minute burn rate or a time-left prediction.
@@ -52,6 +51,9 @@ see [Contributing](CONTRIBUTING.md#build-without-installing).
   and pacing is hidden. Groups absent from a successful read show **Quota unavailable**.
   Background reads use the existing Agy session. If it needs sign-in, open Agy
   in Terminal to authenticate.
+- The email address at the bottom identifies the Google account Agy used for
+  the displayed quota. Stale quotas retain their original account. If Agy does
+  not provide an unambiguous account, the email is omitted.
 - Reads normally occur four minutes after a successful publication, with additional
   startup, activity, reset and connectivity-recovery triggers. Failed reads use
   bounded retries; a reset never fabricates fresh 100% quota.
@@ -64,8 +66,9 @@ to Agy's JSON format can break parsing. See [technical details and limits](docs/
 ## Privacy
 
 TokenPace watches conversation-directory write notifications **without reading
-conversation content**. It stores quota data locally and delegates network quota
-retrieval to your authenticated Agy CLI; TokenPace itself has no HTTP client.
+conversation content**. It stores quota and the displayed account email in an
+owner-only local cache. It delegates network quota retrieval to your authenticated
+Agy CLI; TokenPace itself has no HTTP client.
 See [data flow and storage](docs/architecture.md#data-flow-and-storage)
 and the [security policy](SECURITY.md).
 

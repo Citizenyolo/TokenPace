@@ -7,7 +7,8 @@ struct Provider: TimelineProvider {
             geminiWeeklyRemaining: 0.8651, geminiWeeklyResetTime: "2026-10-01T15:10:55Z",
             gemini5hRemaining: 0.9199, gemini5hResetTime: "2026-09-30T18:09:47Z",
             claudeWeeklyRemaining: 0.7891, claudeWeeklyResetTime: "2026-10-01T15:10:13Z",
-            claude5hRemaining: 1.0, claude5hResetTime: "2026-09-30T18:15:26Z"
+            claude5hRemaining: 1.0, claude5hResetTime: "2026-09-30T18:15:26Z",
+            accountEmail: "name@example.com"
         ))
     }
 
@@ -125,34 +126,52 @@ struct TokenPaceEntryView : View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let data = entry.data, data.isValid(at: data.fetchedAt ?? entry.date) {
-                quotaSection("GEMINI MODELS (ANTIGRAVITY)", group: data.gemini, data: data)
-                if family != .systemMedium {
-                    quotaSection("CLAUDE AND GPT MODELS", group: data.claude, data: data)
+        let data = entry.data.flatMap { $0.isValid(at: $0.fetchedAt ?? entry.date) ? $0 : nil }
+        return VStack(alignment: .leading, spacing: 0) {
+            if let data {
+                VStack(alignment: .leading, spacing: 10) {
+                    quotaSection("GEMINI MODELS", group: data.gemini, data: data)
+                    if family != .systemMedium {
+                        quotaSection("CLAUDE MODELS", group: data.claude, data: data)
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Quota unavailable. Waiting for valid update...")
             }
         }
-        .font(.system(size: 14, weight: .regular, design: .monospaced))
+        .font(.system(size: family == .systemMedium ? 13 : 14, weight: .regular, design: .monospaced))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.horizontal, 16)
         .padding(.vertical, family == .systemMedium ? 8 : 16)
         .foregroundColor(.primary)
+        .overlay(alignment: .bottom) {
+            if let email = data?.accountEmail {
+                Text(verbatim: email)
+                    .font(.system(size: family == .systemMedium ? 13 : 14, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.blue)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.01)
+                    .truncationMode(.middle)
+                    .privacySensitive()
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, family == .systemMedium ? 3 : 16)
+            }
+        }
     }
 
     private func quotaSection(_ title: String, group: QuotaGroup?, data: QuotaData) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             if let group {
                 let fresh = data.isFresh(group, at: entry.date)
-                Text(fresh ? title : title + " · STALE").bold()
-                quotaRow("Five Hour Limit Remaining", remaining: group.fiveHourRemaining, reset: group.fiveHourReset,
+                Text(fresh ? title : title + " · STALE").bold().underline().frame(maxWidth: .infinity, alignment: .center)
+                quotaRow("5 Hour Limit", remaining: group.fiveHourRemaining, reset: group.fiveHourReset,
                          duration: 5 * 3600, fresh: fresh, disabled: group.fiveHourDisabled)
-                quotaRow("Weekly Limit Remaining", remaining: group.weeklyRemaining, reset: group.weeklyReset,
+                quotaRow("Weekly Limit", remaining: group.weeklyRemaining, reset: group.weeklyReset,
                          duration: 7 * 24 * 3600, fresh: fresh)
             } else {
-                Text(title).bold()
+                Text(title).bold().underline().frame(maxWidth: .infinity, alignment: .center)
                 Text("Quota unavailable").foregroundColor(.secondary)
             }
         }
@@ -160,10 +179,10 @@ struct TokenPaceEntryView : View {
 
     private func quotaRow(_ title: String, remaining: Double, reset: String,
                           duration: TimeInterval, fresh: Bool, disabled: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
+            Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 2) {
                 GridRow {
-                    Text(title).bold().gridColumnAlignment(.leading)
+                    Text("  " + title).bold().gridColumnAlignment(.leading)
                     PercentageColumn {
                         PacingIndicator(isFresh: fresh && !disabled, cachedPercentage: remaining,
                                         resetTimeString: reset, currentDate: entry.date, cycleDurationSeconds: duration)
@@ -180,9 +199,13 @@ struct TokenPaceEntryView : View {
                     }
                 }
             }
-            let refreshInfo = disabled
-                ? ("Weekly limit reached", Color.red)
-                : formatRefreshText(from: reset, currentDate: entry.date)
+            let refreshInfo = if disabled {
+                ("Weekly limit reached", Color.red)
+            } else if duration == 5 * 3600, remaining == 1, reset == QuotaPolicy.noResetTimestamp {
+                ("Clean Window", Color.green)
+            } else {
+                formatRefreshText(from: reset, currentDate: entry.date)
+            }
             Text(fresh ? "  " + refreshInfo.0 : "  Data stale").foregroundColor(fresh ? refreshInfo.1 : .secondary)
         }
     }
@@ -198,7 +221,7 @@ struct TokenPaceExtension: Widget {
                 .containerBackground(Color(NSColor.windowBackgroundColor), for: .widget)
         }
         .configurationDisplayName("TokenPace")
-        .description("Gemini quotas in medium; Gemini, Claude and GPT quotas in large.")
+        .description("Gemini quotas in medium and Gemini and Claude quotas in large.")
         .supportedFamilies([.systemMedium, .systemLarge])
         .contentMarginsDisabled()
     }

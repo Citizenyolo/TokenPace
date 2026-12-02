@@ -1,10 +1,7 @@
 # Installing, updating and removing TokenPace
 
-This guide describes the current local source-install workflow. Release
-[v1.1.2](https://github.com/Citizenyolo/TokenPace/releases/tag/v1.1.2) contains source,
-not a prebuilt or notarized application. Current behavior and policy are described
-in the [architecture guide](architecture.md); isolated builds/tests are in
-[Contributing](../CONTRIBUTING.md).
+See [architecture](architecture.md) for runtime behavior and
+[Contributing](../CONTRIBUTING.md) for isolated builds and tests.
 
 ## Requirements
 
@@ -31,11 +28,8 @@ cd TokenPace
 ./install.sh
 ```
 
-This clones current `main`. For the tagged source release, select `v1.2.0` before
-installing (`git checkout v1.2.0`). For an existing checkout, choose the source
-revision you want and run `./install.sh` there; cloning again is unnecessary.
-A Git checkout lets the installer record its revision in the widget. Builds from
-an extracted archive without Git metadata may display `unversioned`.
+For an existing checkout, select the desired revision and run `./install.sh`.
+Builds without Git metadata use `unversioned`.
 
 Add **TokenPace** from the desktop or Notification Center widget gallery. The
 current extension provides a medium Gemini (Antigravity)-only widget and a large widget with
@@ -43,7 +37,7 @@ both model groups. Choose the size in the macOS widget gallery or the existing
 widget's size menu. Its daemon starts at login through a
 per-user LaunchAgent; the main app has no visible Dock/menu bar controls.
 
-`Gemini Models (Antigravity)` is the agentic Gemini quota reported by the Agy CLI. It is
+`Gemini Models` is the agentic Gemini quota reported by the Agy CLI. It is
 separate from, and does not display, the Gemini chat quota of Google AI Pro.
 
 Running the installer updates **the local installation**, replaces the existing
@@ -53,38 +47,14 @@ without changing the installed app, follow the
 
 ## Installation sequence
 
-[install.sh](../install.sh) is the complete installation recipe. In order, it:
-
-1. Checks for XcodeGen and `xcodebuild`, then generates the project from `project.yml`.
-2. Allocates a secure, unique temporary build directory with `mktemp`, and installs
-   cleanup traps for normal exit, failure and interruption. This prevents staging
-   collisions/predictable paths and removes build detritus while preserving exit status.
-3. Builds the app and embedded extension, stamping both with
-   `TOKENPACE_SOURCE_REVISION` (or `unversioned`, with `-dirty` for changed build inputs).
-4. Clears bundle extended attributes, then ad-hoc signs **the extension first**
-   using `ExtensionEntitlements.entitlements`, followed by the host using
-   `Entitlements.entitlements`. The extension needs `com.apple.security.app-sandbox`;
-   the host is unsandboxed. No development team is configured for these local builds.
-5. If present, unloads the existing daemon by its `gui/<uid>/io.github.citizenyolo.TokenPaceDaemon`
-   service identity and stops the TokenPace app/extension processes.
-6. Replaces `~/Applications/TokenPace.app` and registers it with LaunchServices.
-7. Writes `~/Library/LaunchAgents/io.github.citizenyolo.TokenPaceDaemon.plist`
-   with the installed host executable, `RunAtLoad` and `KeepAlive`, escaping the
-   executable path for XML.
-8. Bootstraps that LaunchAgent in the current user's GUI domain.
-
-There is no app-group entitlement in the current setup; the unsandboxed host
-publishes into the extension container. This describes the repo's local workflow,
-not general Apple distribution or Developer Account requirements. A notarized
-redistributable release would need separate packaging/signing work.
-
-**Historical installation lessons:** v1.0.1 restored explicit sandbox entitlement
-injection in `project.yml` after XcodeGen could otherwise erase the extension's
-entitlement. v1.1.1 changed daemon lifecycle management to service-targeted
-`launchctl bootout/bootstrap` to avoid unwanted respawns/ghost processes.
-Secure temporary staging was subsequently verified with isolated fixtures.
-Keep those behaviors when editing installer or project settings; see the
-[changelog](../CHANGELOG.md) and [staging checks](../CONTRIBUTING.md#isolated-checks).
+[install.sh](../install.sh) generates the project, uses secure temporary staging
+and stamps both targets with the source revision. It clears extended attributes,
+ad-hoc signs the sandboxed extension and then the unsandboxed host, stops the
+previous service, installs and registers the app, and writes and bootstraps the
+per-user LaunchAgent. The host publishes quota into the extension container.
+See [staging checks](../CONTRIBUTING.md#isolated-checks) and
+[historical changes](../CHANGELOG.md). Notarized distribution requires separate
+packaging and signing.
 
 ## Troubleshooting and acceptance
 
@@ -99,9 +69,7 @@ Keep those behaviors when editing installer or project settings; see the
   inspects the installed service without restarting it.
 - **Old or mismatched widget:** compare `TokenPaceSourceRevision` in the installed
   app and extension Info.plist with `producerRevision` in the widget's `quota.json`.
-  The technical footer was removed on 2026-10-20. Check snapshot age and WidgetKit
-  timeline logs too: an app on disk does not identify the cached pixels macOS is
-  displaying. Allow for WidgetKit scheduling before concluding a refresh failed.
+  Check snapshot age and WidgetKit timeline logs, allowing for redraw scheduling.
   Adding a supported size also changes the WidgetKit descriptor: increment the
   host and extension `CURRENT_PROJECT_VERSION` together when shipping such a
   change, then verify the system's descriptor lists the new family. A successful
