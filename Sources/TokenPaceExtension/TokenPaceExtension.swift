@@ -145,15 +145,16 @@ struct TokenPaceEntryView : View {
         .padding(.horizontal, 16)
         .padding(.vertical, family == .systemMedium ? 8 : 16)
         .foregroundColor(.primary)
-        .overlay(alignment: .bottomLeading) {
+        .overlay(alignment: .bottom) {
             if let email = data?.accountEmail {
                 Text(verbatim: email)
-                    .font(.system(size: 16.5, weight: .bold, design: .monospaced))
+                    .font(.system(size: family == .systemMedium ? 13 : 14, weight: .bold, design: .monospaced))
                     .foregroundStyle(.blue)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.01)
                     .truncationMode(.middle)
                     .privacySensitive()
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.horizontal, 16)
                     .padding(.bottom, family == .systemMedium ? 3 : 16)
             }
@@ -164,13 +165,13 @@ struct TokenPaceEntryView : View {
         VStack(alignment: .leading, spacing: 5) {
             if let group {
                 let fresh = data.isFresh(group, at: entry.date)
-                Text(fresh ? title : title + " · STALE").bold()
+                Text(fresh ? title : title + " · STALE").bold().underline().frame(maxWidth: .infinity, alignment: .center)
                 quotaRow("Five Hour Limit Remaining", remaining: group.fiveHourRemaining, reset: group.fiveHourReset,
                          duration: 5 * 3600, fresh: fresh, disabled: group.fiveHourDisabled)
                 quotaRow("Weekly Limit Remaining", remaining: group.weeklyRemaining, reset: group.weeklyReset,
                          duration: 7 * 24 * 3600, fresh: fresh)
             } else {
-                Text(title).bold()
+                Text(title).bold().underline().frame(maxWidth: .infinity, alignment: .center)
                 Text("Quota unavailable").foregroundColor(.secondary)
             }
         }

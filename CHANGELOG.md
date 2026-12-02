@@ -14,7 +14,7 @@ corrections to older parsing/observation descriptions, see the
 ### Changed
 
 - Label the large widget's third-party section `CLAUDE MODELS` and show the
-  email address in blue, bold 16.5-point type.
+  email address centered in blue, bold text sized to fit.
 - Show green `Clean Window` for full five-hour quota without a reset deadline.
 
 ### Fixed
