@@ -1,7 +1,5 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
-
 Release entries retain their historical wording. For current behavior and explicit
 corrections to older parsing/observation descriptions, see the
 [architecture audit notes](docs/architecture.md#documentation-audit-corrections).
@@ -17,6 +15,7 @@ corrections to older parsing/observation descriptions, see the
 
 - Label the large widget's third-party section `CLAUDE MODELS` and show the
   email address in blue, bold 16.5-point type.
+- Show green `Clean Window` for full five-hour quota without a reset deadline.
 
 ### Fixed
 

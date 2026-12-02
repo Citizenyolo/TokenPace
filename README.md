@@ -43,7 +43,8 @@ see [Contributing](CONTRIBUTING.md#build-without-installing).
   included with Google AI Pro.
 - **Remaining quota** and **Resets in** come from Agy's reported fractions and deadlines.
   A full bucket reported with the Unix epoch as its reset shows `100%` and
-  `Unknown reset time` without a pacing indicator.
+  a green `Clean Window` on a full five-hour row and `Unknown reset time` on a
+  weekly row. These rows have no pacing indicator.
 - **Pacing** compares remaining quota with an even allowance over the cycle:
   green above +2 percentage points, blue within ±2, red below −2, after rounding.
   It is not a measured tokens-per-minute burn rate or a time-left prediction.

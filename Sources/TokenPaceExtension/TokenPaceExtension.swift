@@ -198,9 +198,13 @@ struct TokenPaceEntryView : View {
                     }
                 }
             }
-            let refreshInfo = disabled
-                ? ("Weekly limit reached", Color.red)
-                : formatRefreshText(from: reset, currentDate: entry.date)
+            let refreshInfo = if disabled {
+                ("Weekly limit reached", Color.red)
+            } else if duration == 5 * 3600, remaining == 1, reset == QuotaPolicy.noResetTimestamp {
+                ("Clean Window", Color.green)
+            } else {
+                formatRefreshText(from: reset, currentDate: entry.date)
+            }
             Text(fresh ? "  " + refreshInfo.0 : "  Data stale").foregroundColor(fresh ? refreshInfo.1 : .secondary)
         }
     }
