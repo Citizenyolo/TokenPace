@@ -166,9 +166,9 @@ struct TokenPaceEntryView : View {
             if let group {
                 let fresh = data.isFresh(group, at: entry.date)
                 Text(fresh ? title : title + " · STALE").bold().underline().frame(maxWidth: .infinity, alignment: .center)
-                quotaRow("Five Hour Limit Remaining", remaining: group.fiveHourRemaining, reset: group.fiveHourReset,
+                quotaRow("5 Hour Limit", remaining: group.fiveHourRemaining, reset: group.fiveHourReset,
                          duration: 5 * 3600, fresh: fresh, disabled: group.fiveHourDisabled)
-                quotaRow("Weekly Limit Remaining", remaining: group.weeklyRemaining, reset: group.weeklyReset,
+                quotaRow("Weekly Limit", remaining: group.weeklyRemaining, reset: group.weeklyReset,
                          duration: 7 * 24 * 3600, fresh: fresh)
             } else {
                 Text(title).bold().underline().frame(maxWidth: .infinity, alignment: .center)
@@ -182,7 +182,7 @@ struct TokenPaceEntryView : View {
         VStack(alignment: .leading, spacing: 2) {
             Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 2) {
                 GridRow {
-                    Text(title).bold().gridColumnAlignment(.leading)
+                    Text("  " + title).bold().gridColumnAlignment(.leading)
                     PercentageColumn {
                         PacingIndicator(isFresh: fresh && !disabled, cachedPercentage: remaining,
                                         resetTimeString: reset, currentDate: entry.date, cycleDurationSeconds: duration)
