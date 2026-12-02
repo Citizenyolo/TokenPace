@@ -130,7 +130,7 @@ struct TokenPaceEntryView : View {
         return VStack(alignment: .leading, spacing: 0) {
             if let data {
                 VStack(alignment: .leading, spacing: 10) {
-                    quotaSection("GEMINI MODELS (ANTIGRAVITY)", group: data.gemini, data: data)
+                    quotaSection("GEMINI MODELS", group: data.gemini, data: data)
                     if family != .systemMedium {
                         quotaSection("CLAUDE MODELS", group: data.claude, data: data)
                     }

@@ -38,7 +38,7 @@ see [Contributing](CONTRIBUTING.md#build-without-installing).
 
 ## Read the widget
 
-- **Gemini Models (Antigravity)** is the agentic Gemini allowance reported by Google
+- **Gemini Models** is the agentic Gemini allowance reported by Google
   Antigravity (Agy). It does **not** represent the separate Gemini chat allowance
   included with Google AI Pro.
 - **Remaining quota** and **Resets in** come from Agy's reported fractions and deadlines.

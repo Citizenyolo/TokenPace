@@ -43,7 +43,7 @@ both model groups. Choose the size in the macOS widget gallery or the existing
 widget's size menu. Its daemon starts at login through a
 per-user LaunchAgent; the main app has no visible Dock/menu bar controls.
 
-`Gemini Models (Antigravity)` is the agentic Gemini quota reported by the Agy CLI. It is
+`Gemini Models` is the agentic Gemini quota reported by the Agy CLI. It is
 separate from, and does not display, the Gemini chat quota of Google AI Pro.
 
 Running the installer updates **the local installation**, replaces the existing
