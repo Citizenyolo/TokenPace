@@ -49,7 +49,7 @@ service is reachable.
 The widget reads one snapshot per generated timeline, creates minute entries
 for roughly two hours and inserts exact age and reset boundaries when they fall
 inside the window. WidgetKit controls redraw and reload timing. The medium
-widget shows Gemini. The large widget also shows Claude and GPT.
+widget shows Gemini. The large widget also shows Claude Models.
 See [the installed verification protocol](validation/issue-2.md).
 
 `install.sh` stamps both bundles via `TOKENPACE_SOURCE_REVISION`. Uncommitted

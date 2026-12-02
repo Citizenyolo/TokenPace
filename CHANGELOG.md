@@ -13,6 +13,11 @@ corrections to older parsing/observation descriptions, see the
 - Show the Google account used for the displayed Antigravity quota at the bottom
   of the medium and large widgets.
 
+### Changed
+
+- Label the large widget's third-party section `CLAUDE MODELS` and show the
+  email address in blue, bold 16.5-point type.
+
 ### Fixed
 
 - Keep Gemini quotas fresh when Antigravity's `/usage` response omits Claude and GPT quotas. The large widget shows `Quota unavailable` for the missing group and clears its previous values.

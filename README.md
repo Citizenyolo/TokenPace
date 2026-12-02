@@ -1,7 +1,7 @@
 # TokenPace
 
 TokenPace is a native macOS widget for Google Antigravity (Agy) quota. It shows
-remaining five-hour and weekly allowances for **Gemini (Antigravity)** and **Claude/GPT**, plus
+remaining five-hour and weekly allowances for **Gemini (Antigravity)** and **Claude**, plus
 whether your usage is ahead of or behind an even allowance over each cycle.
 The background app has no Dock or menu bar icon.
 
@@ -28,7 +28,7 @@ This builds and ad-hoc signs the app and extension, installs to
 `~/Applications/TokenPace.app`, registers the widget and starts a login daemon.
 It replaces an existing TokenPace installation and restarts its processes.
 Then add **TokenPace** from the macOS desktop or Notification Center widget gallery.
-Choose **Medium** for Gemini (Antigravity) only, or **Large** for Gemini (Antigravity) and Claude/GPT.
+Choose **Medium** for Gemini (Antigravity) only, or **Large** for Gemini (Antigravity) and Claude.
 The commands above use current `main`; [v1.2.1](https://github.com/Citizenyolo/TokenPace/releases/tag/v1.2.1)
 is also available as source. No prebuilt or notarized app is included.
 

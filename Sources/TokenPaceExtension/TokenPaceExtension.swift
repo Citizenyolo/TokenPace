@@ -126,26 +126,16 @@ struct TokenPaceEntryView : View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let data = entry.data, data.isValid(at: data.fetchedAt ?? entry.date) {
+        let data = entry.data.flatMap { $0.isValid(at: $0.fetchedAt ?? entry.date) ? $0 : nil }
+        return VStack(alignment: .leading, spacing: 0) {
+            if let data {
                 VStack(alignment: .leading, spacing: 10) {
                     quotaSection("GEMINI MODELS (ANTIGRAVITY)", group: data.gemini, data: data)
                     if family != .systemMedium {
-                        quotaSection("CLAUDE AND GPT MODELS", group: data.claude, data: data)
+                        quotaSection("CLAUDE MODELS", group: data.claude, data: data)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
-
-                if let email = data.accountEmail {
-                    Spacer(minLength: 5)
-                    Text(verbatim: email)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .truncationMode(.middle)
-                        .privacySensitive()
-                }
             } else {
                 Text("Quota unavailable. Waiting for valid update...")
             }
@@ -155,6 +145,19 @@ struct TokenPaceEntryView : View {
         .padding(.horizontal, 16)
         .padding(.vertical, family == .systemMedium ? 8 : 16)
         .foregroundColor(.primary)
+        .overlay(alignment: .bottomLeading) {
+            if let email = data?.accountEmail {
+                Text(verbatim: email)
+                    .font(.system(size: 16.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.blue)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .truncationMode(.middle)
+                    .privacySensitive()
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, family == .systemMedium ? 3 : 16)
+            }
+        }
     }
 
     private func quotaSection(_ title: String, group: QuotaGroup?, data: QuotaData) -> some View {
@@ -213,7 +216,7 @@ struct TokenPaceExtension: Widget {
                 .containerBackground(Color(NSColor.windowBackgroundColor), for: .widget)
         }
         .configurationDisplayName("TokenPace")
-        .description("Gemini quotas in medium; Gemini, Claude and GPT quotas in large.")
+        .description("Gemini quotas in medium and Gemini and Claude quotas in large.")
         .supportedFamilies([.systemMedium, .systemLarge])
         .contentMarginsDisabled()
     }
