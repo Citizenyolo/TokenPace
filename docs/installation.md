@@ -6,13 +6,9 @@ See [architecture](architecture.md) for runtime behavior and
 ## Requirements
 
 - macOS **14.0 (Sonoma) or newer**; project supports Apple Silicon and Intel.
-- **Full Xcode**, with its developer directory selected. Apple's standalone
-  Command Line Tools package does not supply `xcodebuild`:
-  see [Apple's command-line tool reference](https://developer.apple.com/documentation/xcode/xcode-command-line-tool-reference).
-  Open Xcode and complete its first-launch setup, then select that installation
-  under Xcode Settings > Locations > Command Line Tools. Apple's
-  [selection guide](https://developer.apple.com/documentation/xcode/configuring-command-line-tools-settings)
-  also documents `xcode-select`.
+- **Full Xcode**, first-launch setup completed and selected under Xcode Settings >
+  Locations > Command Line Tools. Standalone Command Line Tools do not supply
+  `xcodebuild`; see [Apple's selection guide](https://developer.apple.com/documentation/xcode/configuring-command-line-tools-settings).
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen); with Homebrew, run
   `brew install xcodegen`.
 - An installed, authenticated Agy CLI executable at **`~/.local/bin/agy`**.
@@ -45,37 +41,66 @@ app and restarts its processes. It is not a build-only check. To inspect the bui
 without changing the installed app, follow the
 [build-only commands](../CONTRIBUTING.md#build-without-installing).
 
+## Optional second account over SSH
+
+Without this setup, TokenPace remains a single-account widget and has no account
+arrows. To track a second account, TokenPace needs one remote Linux-compatible
+host reachable using non-interactive SSH and the existing user account:
+
+1. Install and sign in to `~/.local/bin/agy` independently on the Mac and the
+   remote host. The remote host also needs `bash`, `base64`, `timeout`, `mktemp`,
+   `chmod`, `cp` and `rm` on its standard PATH.
+2. Set up SSH keys and host-key trust normally, then verify that
+   `ssh -o BatchMode=yes user@host 'test -x "$HOME/.local/bin/agy"'` succeeds
+   without prompts. Replace `user@host` with your own SSH destination. The
+   destination format is `user@host`, using letters, digits, dots, underscores
+   or hyphens; SSH aliases can be used as the host.
+3. Create `~/Library/Application Support/TokenPace/accounts.json` with owner-only
+   permissions and your SSH destination, for example:
+
+   ```bash
+   (umask 077; mkdir -p "$HOME/Library/Application Support/TokenPace"; \
+     printf '%s\n' '{"host":"user@host"}' > "$HOME/Library/Application Support/TokenPace/accounts.json")
+   ```
+
+4. Restart the existing daemon to load the configuration:
+
+   ```bash
+   launchctl kickstart -k "gui/$(id -u)/io.github.citizenyolo.TokenPaceDaemon"
+   ```
+
+Each CLI's account is identified from its own successful quota read. The two
+sources refresh independently. Once both snapshots identify different accounts,
+the widget displays arrows; those arrows only change which cached snapshot is
+shown. A failed source keeps its last snapshot, which is marked stale as it ages.
+No account-switching or browser sign-in is initiated by the arrows. To disable
+the remote source, remove `accounts.json` and restart the daemon. If SSH or a
+CLI requires interactive authentication, fix that manually; the background
+refresh will not prompt for a password.
+
 ## Installation sequence
 
-[install.sh](../install.sh) generates the project, uses secure temporary staging
-and stamps both targets with the source revision. It clears extended attributes,
-ad-hoc signs the sandboxed extension and then the unsandboxed host, stops the
-previous service, installs and registers the app, and writes and bootstraps the
-per-user LaunchAgent. The host publishes quota into the extension container.
-See [staging checks](../CONTRIBUTING.md#isolated-checks) and
-[historical changes](../CHANGELOG.md). Notarized distribution requires separate
-packaging and signing.
+[install.sh](../install.sh) builds in private staging, stamps both targets with
+the source revision, clears extended attributes, ad-hoc signs, installs and
+registers the app, and restarts the per-user LaunchAgent. The host publishes
+quota into the extension container. See [staging checks](../CONTRIBUTING.md#isolated-checks).
+Notarized distribution requires separate packaging and signing.
 
 ## Troubleshooting and acceptance
 
-- **Build tools missing:** verify `xcodebuild -version`, `xcode-select -p` and
-  `xcodegen --version`. If the installer mentions Command Line Tools, still select
-  full Xcode as described above; that older error wording is incomplete.
-- **Quota unavailable/stale:** confirm the CLI exists at the configured path and
-  is authenticated. A manual `~/.local/bin/agy --output-format json -p /usage`
-  tests the integration but can contact the upstream service. Do not share keys
-  or conversation data in public diagnostics.
-- **Daemon state:** `launchctl print "gui/$(id -u)/io.github.citizenyolo.TokenPaceDaemon"`
-  inspects the installed service without restarting it.
-- **Old or mismatched widget:** compare `TokenPaceSourceRevision` in the installed
-  app and extension Info.plist with `producerRevision` in the widget's `quota.json`.
-  Check snapshot age and WidgetKit timeline logs, allowing for redraw scheduling.
-  Adding a supported size also changes the WidgetKit descriptor: increment the
-  host and extension `CURRENT_PROJECT_VERSION` together when shipping such a
-  change, then verify the system's descriptor lists the new family. A successful
-  timeline refresh alone does not prove the size menu has refreshed.
-- **Network recovery:** use the [repeatable installed test](validation/issue-2.md#repeatable-installed-test-protocol).
-  Offline detection and file publication alone do not prove server-side freshness.
+- **Build tools:** check `xcodebuild -version`, `xcode-select -p` and
+  `xcodegen --version`; select full Xcode, not standalone Command Line Tools.
+- **Unavailable/stale:** verify the CLI path and authentication. A manual
+  `~/.local/bin/agy --output-format json -p /usage` contacts the service. Check
+  SSH batch access and remote dependencies for the second source. Do not share
+  keys or private data in public diagnostics.
+- **Daemon:** inspect `launchctl print "gui/$(id -u)/io.github.citizenyolo.TokenPaceDaemon"`.
+- **Old widget:** compare `TokenPaceSourceRevision` in both installed bundles
+  with `producerRevision` in each snapshot. Check snapshot age and WidgetKit
+  logs; redraw may be delayed. For size changes, increment both build versions
+  and verify the system descriptor; timeline refresh alone is insufficient.
+- **Network recovery:** follow the [installed test](validation/issue-2.md#repeatable-installed-test-protocol).
+  Local publication does not prove upstream freshness.
 
 ## Uninstall
 
@@ -87,22 +112,20 @@ as well.
 ```bash
 set -e
 
-# 1. Unload the daemon by service identity
+# Unload the daemon before removing the app.
 SERVICE_TARGET="gui/$(id -u)/io.github.citizenyolo.TokenPaceDaemon"
 if launchctl print "$SERVICE_TARGET" &>/dev/null; then
     launchctl bootout "$SERVICE_TARGET"
 fi
 
-# 2. Remove the LaunchAgent plist
 rm -f ~/Library/LaunchAgents/io.github.citizenyolo.TokenPaceDaemon.plist
 
-# 3. Ensure all processes are fully stopped
 killall TokenPace 2>/dev/null || true
 killall TokenPaceExtension 2>/dev/null || true
 
-# 4. Delete the application
 rm -rf ~/Applications/TokenPace.app
 
-# 5. (Optional) Remove widget sandbox data, including cached quota.json
+# Optional: remove widget cache and private second-account configuration.
 # rm -rf ~/Library/Containers/io.github.citizenyolo.TokenPaceExtension
+# rm -rf ~/Library/Application\ Support/TokenPace
 ```

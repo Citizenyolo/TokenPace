@@ -27,12 +27,24 @@ This builds and ad-hoc signs the app and extension, installs to
 It replaces an existing TokenPace installation and restarts its processes.
 Then add **TokenPace** from the macOS desktop or Notification Center widget gallery.
 Choose **Medium** for Gemini (Antigravity) only, or **Large** for Gemini (Antigravity) and Claude.
-The commands above use current `main`; [v1.2.1](https://github.com/Citizenyolo/TokenPace/releases/tag/v1.2.1)
+The commands above use current `main`; [v1.3.0](https://github.com/Citizenyolo/TokenPace/releases/tag/v1.3.0)
 is also available as source. No prebuilt or notarized app is included.
 
 See the [installation guide](docs/installation.md) for Xcode setup, installation
 steps, troubleshooting and uninstall commands. To build without installing,
 see [Contributing](CONTRIBUTING.md#build-without-installing).
+
+## Optional second account
+
+TokenPace can show one local Mac Agy session and one remote Agy session over
+SSH. It detects each session's account from the CLI; the remote SSH destination
+is configured manually. The arrows appear only for two different identified
+accounts and switch cached data without another query or account login. A
+single-account installation needs no additional configuration.
+
+Follow the [second-account setup](docs/installation.md#optional-second-account-over-ssh)
+for requirements, configuration and troubleshooting. TokenPace does not discover
+SSH hosts or enumerate multiple accounts in one CLI session.
 
 ## Read the widget
 
@@ -68,7 +80,7 @@ to Agy's JSON format can break parsing. See [technical details and limits](docs/
 TokenPace watches conversation-directory write notifications **without reading
 conversation content**. It stores quota and the displayed account email in an
 owner-only local cache. It delegates network quota retrieval to your authenticated
-Agy CLI; TokenPace itself has no HTTP client.
+Agy CLI; an optional second CLI is invoked over SSH. TokenPace itself has no HTTP client.
 See [data flow and storage](docs/architecture.md#data-flow-and-storage)
 and the [security policy](SECURITY.md).
 
@@ -92,13 +104,3 @@ CI does not test the installed widget or call the live Agy service.
 ## License
 
 [MIT](LICENSE).
-
-### Optional second account over SSH
-
-A private `~/Library/Application Support/TokenPace/accounts.json` enables an independent second source:
-
-```json
-{"host":"user@host"}
-```
-
-TokenPace supports two sources: this Mac and one explicitly configured remote host. It does not discover SSH hosts or enumerate multiple accounts within one CLI session. The remote host must be available via non-interactive SSH and have `~/.local/bin/agy`, `bash`, `base64`, `timeout` and `mktemp`. Each CLI must already be signed in. TokenPace detects the account from each successful CLI invocation; no email addresses are configured. The widget shows arrows only when both snapshots identify different accounts. It switches between local snapshots; the arrows do not run a query or sign in. Each source refreshes independently. A failed or unidentifiable invocation cannot replace the last valid snapshot. The remote connection is optional; without this configuration the original single-account widget remains active. Removing the configuration and restarting the app disables the second source.

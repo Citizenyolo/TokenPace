@@ -4,7 +4,14 @@ Release entries retain their historical wording. For current behavior and explic
 corrections to older parsing/observation descriptions, see the
 [architecture audit notes](docs/architecture.md#documentation-audit-corrections).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-03
+
+### Added
+
+- Track one local and one remote Agy CLI session over SSH, detecting each
+  account from its own quota response. Switch cached views with widget arrows.
+- Show arrows only when two distinct accounts have been identified; keep sources,
+  refresh schedules and failure handling independent.
 
 ### Added
 
