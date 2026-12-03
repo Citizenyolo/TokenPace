@@ -60,7 +60,8 @@ host reachable using non-interactive SSH and the existing user account:
 
    ```bash
    (umask 077; mkdir -p "$HOME/Library/Application Support/TokenPace"; \
-     printf '%s\n' '{"host":"user@host"}' > "$HOME/Library/Application Support/TokenPace/accounts.json")
+     printf '%s\n' '{"host":"user@host"}' > "$HOME/Library/Application Support/TokenPace/accounts.json"; \
+     chmod 600 "$HOME/Library/Application Support/TokenPace/accounts.json")
    ```
 
 4. Restart the existing daemon to load the configuration:
