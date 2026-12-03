@@ -485,6 +485,8 @@ struct QuotaRegression {
         // Keep the write end alive until after the fetch
         withExtendedLifetime(hangingPipe) {}
 
+        expect(RemoteAccountConfiguration(host: "user@pi5").valid, "valid SSH destination")
+        expect(!RemoteAccountConfiguration(host: "user@pi5;evil").valid, "reject shell metacharacters in SSH destination")
         print("Passed \(checks) production-code regression checks; no live CLI/network/widget access.")
     }
 }

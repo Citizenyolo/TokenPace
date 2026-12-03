@@ -13,7 +13,9 @@ class QuotaObserver: ObservableObject {
     private lazy var coordinator = QuotaRefreshCoordinator(networkAvailable: false, fetch: { completion in
         DispatchQueue.global(qos: .utility).async {
             let data = QuotaFetcher.fetchQuota()
-            DispatchQueue.main.async { completion(data) }
+            let config = RemoteAccountConfiguration.load()
+            let verified = config == nil || data?.accountEmail != nil
+            DispatchQueue.main.async { completion(verified ? data : nil) }
         }
     }, publish: { data in
         guard let bundleID = Bundle.main.bundleIdentifier else {
@@ -25,10 +27,24 @@ class QuotaObserver: ObservableObject {
         WidgetCenter.shared.reloadAllTimelines()
     })
 
+    private lazy var remoteCoordinator = QuotaRefreshCoordinator(networkAvailable: false, fetch: { completion in
+        DispatchQueue.global(qos: .utility).async {
+            let data = RemoteAccountConfiguration.load().flatMap { QuotaFetcher.fetchRemote($0) }
+            DispatchQueue.main.async { completion(data) }
+        }
+    }, publish: { data in
+        guard let bundleID = Bundle.main.bundleIdentifier else { throw CocoaError(.fileNoSuchFile) }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let file = home.appendingPathComponent("Library/Containers/\(bundleID)Extension/Data/Documents/quota-remote.json")
+        try QuotaStore(fileURL: file).write(data)
+        WidgetCenter.shared.reloadAllTimelines()
+    })
+
     init() { start() }
 
     func start() {
         guard timer == nil else { return }
+        prepareAccountCaches()
         coordinator.connectivityChanged(available: false)
         setupWatchers()
         monitorGeneration += 1
@@ -40,20 +56,24 @@ class QuotaObserver: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, self.monitorGeneration == id, self.networkMonitor != nil else { return }
                 self.coordinator.connectivityChanged(available: available)
+                self.remoteCoordinator.connectivityChanged(available: available)
             }
         }
         monitor.start(queue: DispatchQueue.global(qos: .utility))
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.coordinator.tick()
+            if RemoteAccountConfiguration.load() != nil { self?.remoteCoordinator.tick() }
         }
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.stop() }
         coordinator.start()
+        if RemoteAccountConfiguration.load() != nil { remoteCoordinator.start() }
     }
 
     func stop() {
         coordinator.stop()
+        remoteCoordinator.stop()
         monitorGeneration += 1
         networkMonitor?.cancel()
         networkMonitor = nil
@@ -73,6 +93,29 @@ class QuotaObserver: ObservableObject {
         cliWatcher?.cancel()
         ideWatcher?.cancel()
         if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
+    }
+
+    private func prepareAccountCaches() {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return }
+        let directory = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Containers/\(bundleID)Extension/Data/Documents")
+        let files = FileManager.default
+        try? files.createDirectory(at: directory, withIntermediateDirectories: true)
+        let marker = directory.appendingPathComponent("remote-enabled")
+        guard let config = RemoteAccountConfiguration.load() else {
+            try? files.removeItem(at: marker)
+            return
+        }
+        if (try? String(contentsOf: marker, encoding: .utf8)) != config.host {
+            try? files.removeItem(at: directory.appendingPathComponent("quota-remote.json"))
+        }
+        // Never display an unlabelled snapshot in two-account mode.
+        for name in ["quota.json", "quota-remote.json"] {
+            let url = directory.appendingPathComponent(name)
+            if QuotaStore(fileURL: url).read()?.accountEmail == nil { try? files.removeItem(at: url) }
+        }
+        try? Data(config.host.utf8).write(to: marker, options: .atomic)
+        try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
     }
 
     private func setupWatchers() {

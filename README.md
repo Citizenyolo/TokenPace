@@ -92,3 +92,13 @@ CI does not test the installed widget or call the live Agy service.
 ## License
 
 [MIT](LICENSE).
+
+### Optional second account over SSH
+
+A private `~/Library/Application Support/TokenPace/accounts.json` enables an independent second source:
+
+```json
+{"host":"user@host"}
+```
+
+The host must be available via non-interactive SSH and have `~/.local/bin/agy`, `bash`, `base64`, `timeout` and `mktemp`. Each CLI must already be signed in. TokenPace detects the account from each successful CLI invocation; no email addresses are configured. The widget switches between local snapshots; the arrows do not run a query or sign in. Each source refreshes independently. A failed or unidentifiable invocation cannot replace the last valid snapshot. The remote connection is optional; without this configuration the original single-account widget remains active. Removing the configuration and restarting the app disables the second source.

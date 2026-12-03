@@ -167,3 +167,20 @@ struct UsageBucket: Codable {
     let reset_time: String?
     let disabled: Bool?
 }
+
+// Optional private configuration; absent or invalid means legacy single-account mode.
+struct RemoteAccountConfiguration: Codable {
+    let host: String
+
+    var valid: Bool {
+        host.range(of: #"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil
+    }
+
+    static func load() -> Self? {
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/TokenPace/accounts.json")
+        guard let data = try? Data(contentsOf: url),
+              let config = try? JSONDecoder().decode(Self.self, from: data), config.valid else { return nil }
+        return config
+    }
+}
