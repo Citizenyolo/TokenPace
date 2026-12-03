@@ -4,11 +4,17 @@ import SwiftUI
 
 private enum AccountSelection {
     static var directory: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents") }
-    static var remoteEnabled: Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent("remote-enabled").path) }
-    static var remote: Bool { remoteEnabled && UserDefaults.standard.bool(forKey: "showRemote") }
-    static func data() -> QuotaData? {
-        QuotaStore(fileURL: directory.appendingPathComponent(remote ? "quota-remote.json" : "quota.json")).read()
+    static var state: AccountViewState {
+        let local = QuotaStore(fileURL: directory.appendingPathComponent("quota.json")).read()
+        let remote = QuotaStore(fileURL: directory.appendingPathComponent("quota-remote.json")).read()
+        let configured = FileManager.default.fileExists(atPath: directory.appendingPathComponent("remote-enabled").path)
+        return AccountViewState(local: local, remote: remote, remoteConfigured: configured,
+                                preferRemote: UserDefaults.standard.bool(forKey: "showRemote"))
     }
+    static var remoteEnabled: Bool { state.canSwitch }
+    static var remote: Bool { remoteEnabled && UserDefaults.standard.bool(forKey: "showRemote") }
+    static func data() -> QuotaData? { state.selected }
+
 }
 
 struct SwitchAccountIntent: AppIntent {

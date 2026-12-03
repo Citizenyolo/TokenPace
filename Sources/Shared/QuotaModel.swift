@@ -184,3 +184,22 @@ struct RemoteAccountConfiguration: Codable {
         return config
     }
 }
+
+// The two controls are useful only when both snapshots identify distinct accounts.
+struct AccountViewState {
+    let local: QuotaData?
+    let remote: QuotaData?
+    let remoteConfigured: Bool
+    let preferRemote: Bool
+
+    var canSwitch: Bool {
+        guard remoteConfigured, let first = local?.accountEmail, let second = remote?.accountEmail,
+              !first.isEmpty, !second.isEmpty else { return false }
+        return first.caseInsensitiveCompare(second) != .orderedSame
+    }
+
+    var selected: QuotaData? {
+        if canSwitch { return preferRemote ? remote : local }
+        return local ?? (remoteConfigured ? remote : nil)
+    }
+}
