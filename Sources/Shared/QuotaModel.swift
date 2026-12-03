@@ -167,3 +167,39 @@ struct UsageBucket: Codable {
     let reset_time: String?
     let disabled: Bool?
 }
+
+// Optional private configuration; absent or invalid means legacy single-account mode.
+struct RemoteAccountConfiguration: Codable {
+    let host: String
+
+    var valid: Bool {
+        host.range(of: #"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil
+    }
+
+    static func load() -> Self? {
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/TokenPace/accounts.json")
+        guard let data = try? Data(contentsOf: url),
+              let config = try? JSONDecoder().decode(Self.self, from: data), config.valid else { return nil }
+        return config
+    }
+}
+
+// The two controls are useful only when both snapshots identify distinct accounts.
+struct AccountViewState {
+    let local: QuotaData?
+    let remote: QuotaData?
+    let remoteConfigured: Bool
+    let preferRemote: Bool
+
+    var canSwitch: Bool {
+        guard remoteConfigured, let first = local?.accountEmail, let second = remote?.accountEmail,
+              !first.isEmpty, !second.isEmpty else { return false }
+        return first.caseInsensitiveCompare(second) != .orderedSame
+    }
+
+    var selected: QuotaData? {
+        if canSwitch { return preferRemote ? remote : local }
+        return local ?? (remoteConfigured ? remote : nil)
+    }
+}

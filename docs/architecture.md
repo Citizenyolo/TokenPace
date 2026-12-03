@@ -1,6 +1,6 @@
 # TokenPace architecture
 
-Updated 2026-12-01. See the [README](../README.md) for installation and widget use.
+Updated 2026-12-03. See the [README](../README.md) for installation and widget use.
 
 ## Data flow and storage
 
@@ -9,12 +9,17 @@ Updated 2026-12-01. See the [README](../README.md) for installation and widget u
 2. It observes writes to the conversation directories in
    `~/.gemini/antigravity-cli` and `~/.gemini/antigravity-ide`.
    Activity triggers refreshes. The host does not read conversation content.
-3. One coordinator invokes `~/.local/bin/agy --output-format json -p /usage`
+3. The local coordinator invokes `~/.local/bin/agy --output-format json -p /usage`
    with the existing CLI session. Agy may contact its upstream services.
 4. The host atomically replaces
    `~/Library/Containers/io.github.citizenyolo.TokenPaceExtension/Data/Documents/quota.json`
    and requests a timeline reload. The extension reads `Documents/quota.json`
-   relative to its container home.
+   relative to its container home. An optional independent coordinator invokes
+   the remote CLI via non-interactive SSH and writes `quota-remote.json`. Each
+   successful invocation must identify its account when the remote source is
+   configured. The widget shows arrows only for two distinct identified accounts;
+   switching reads the existing snapshots and does not start a network request.
+   See [second-account setup](installation.md#optional-second-account-over-ssh).
 
 The owner-only cache stores reported quota pairs, `fetchedAt`, and optional
 `accountEmail` and `producerRevision`. Codable dates are seconds since 2001-01-01 UTC. File
@@ -40,8 +45,9 @@ reported cycle. See [the formula and thresholds](quota-data.md#pacing-calculatio
 
 ## Refresh behavior
 
-Startup, conversation activity, reset deadlines, periodic polling and network
-recovery share a single flight. Background reads block macOS browser launch and
+Each source has its own single-flight coordinator for startup, reset deadlines,
+periodic polling and network recovery. Local conversation activity triggers the
+local coordinator only. Background reads block macOS browser launch and
 stop on the Agy sign-in prompt. See [scheduling and failure handling](refresh.md).
 
 ### Coordination and failure boundaries

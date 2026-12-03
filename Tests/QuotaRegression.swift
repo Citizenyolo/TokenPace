@@ -485,6 +485,22 @@ struct QuotaRegression {
         // Keep the write end alive until after the fetch
         withExtendedLifetime(hangingPipe) {}
 
+        expect(RemoteAccountConfiguration(host: "user@pi5").valid, "valid SSH destination")
+        expect(!RemoteAccountConfiguration(host: "user@pi5;evil").valid, "reject shell metacharacters in SSH destination")
+        var local = QuotaData(); local.accountEmail = "first@example.com"
+        var remote = QuotaData(); remote.accountEmail = "second@example.com"
+        let two = AccountViewState(local: local, remote: remote, remoteConfigured: true, preferRemote: true)
+        expect(two.canSwitch && two.selected?.accountEmail == remote.accountEmail, "two accounts can switch to remote")
+        let one = AccountViewState(local: local, remote: nil, remoteConfigured: true, preferRemote: true)
+        expect(!one.canSwitch && one.selected?.accountEmail == local.accountEmail, "one account hides arrows and selects local")
+        remote.accountEmail = "FIRST@example.com"
+        let duplicate = AccountViewState(local: local, remote: remote, remoteConfigured: true, preferRemote: true)
+        expect(!duplicate.canSwitch && duplicate.selected?.accountEmail == local.accountEmail, "same account on both hosts hides arrows")
+        remote.accountEmail = "second@example.com"
+        let onlyRemote = AccountViewState(local: nil, remote: remote, remoteConfigured: true, preferRemote: false)
+        expect(!onlyRemote.canSwitch && onlyRemote.selected?.accountEmail == remote.accountEmail, "only available account remains visible")
+        let noRemote = AccountViewState(local: local, remote: remote, remoteConfigured: false, preferRemote: true)
+        expect(!noRemote.canSwitch && noRemote.selected?.accountEmail == local.accountEmail, "unconfigured remote cache is ignored")
         print("Passed \(checks) production-code regression checks; no live CLI/network/widget access.")
     }
 }

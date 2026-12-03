@@ -32,6 +32,34 @@ struct QuotaFetcher {
         task.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         task.arguments = ["-p", backgroundProfile, executable.path, "--log-file", "/dev/stderr",
                           "--output-format", "json", "-p", "/usage"]
+        return fetch(task: task, timeout: timeout)
+    }
+
+    static func fetchRemote(_ config: RemoteAccountConfiguration) -> QuotaData? {
+        guard config.valid else { return nil }
+        // Isolate browser launchers on the Pi and bound the remote process lifetime.
+        let script = """
+        set -eu
+        d=$(mktemp -d "${TMPDIR:-/tmp}/tokenpace.XXXXXXXX") || exit 1
+        trap 'rm -rf "$d"' EXIT
+        printf '#!/bin/sh\\nexit 1\\n' > "$d/xdg-open"
+        chmod 700 "$d/xdg-open"
+        cp "$d/xdg-open" "$d/open"
+        unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+        export PATH="$d:$PATH" BROWSER=/bin/false CI=true AGY_CLI_DISABLE_AUTO_UPDATE=true
+        timeout -k 2 25 "$HOME/.local/bin/agy" --log-file /dev/stderr --output-format json -p /usage
+        """
+        let encoded = Data(script.utf8).base64EncodedString()
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        task.arguments = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", config.host,
+                          "printf %s \(encoded) | base64 -d | bash"]
+        guard let data = fetch(task: task, timeout: 38),
+              data.accountEmail != nil else { return nil }
+        return data
+    }
+
+    private static func fetch(task: Process, timeout: TimeInterval) -> QuotaData? {
 
         // Agy writes the account to a diagnostic in the same process that reads quota.
         // Capture diagnostics in memory. Publish only the validated address and quota.

@@ -1,5 +1,29 @@
 import WidgetKit
+import AppIntents
 import SwiftUI
+
+private enum AccountSelection {
+    static var directory: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents") }
+    static var state: AccountViewState {
+        let local = QuotaStore(fileURL: directory.appendingPathComponent("quota.json")).read()
+        let remote = QuotaStore(fileURL: directory.appendingPathComponent("quota-remote.json")).read()
+        let configured = FileManager.default.fileExists(atPath: directory.appendingPathComponent("remote-enabled").path)
+        return AccountViewState(local: local, remote: remote, remoteConfigured: configured,
+                                preferRemote: UserDefaults.standard.bool(forKey: "showRemote"))
+    }
+    static var remoteEnabled: Bool { state.canSwitch }
+    static var remote: Bool { remoteEnabled && UserDefaults.standard.bool(forKey: "showRemote") }
+    static func data() -> QuotaData? { state.selected }
+
+}
+
+struct SwitchAccountIntent: AppIntent {
+    static var title: LocalizedStringResource = "Switch account"
+    func perform() async throws -> some IntentResult {
+        UserDefaults.standard.set(!AccountSelection.remote, forKey: "showRemote")
+        return .result()
+    }
+}
 
 struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> SimpleEntry {
@@ -13,17 +37,13 @@ struct Provider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (SimpleEntry) -> ()) {
-        let fileURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/quota.json")
         let entry = context.isPreview ? placeholder(in: context)
-            : SimpleEntry(date: Date(), data: QuotaStore(fileURL: fileURL).read())
+            : SimpleEntry(date: Date(), data: AccountSelection.data())
         completion(entry)
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> ()) {
-        let fileURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/quota.json")
-        let data = QuotaStore(fileURL: fileURL).read()
+        let data = AccountSelection.data()
         let entries = QuotaPolicy.timelineDates(for: data, now: Date()).map {
             SimpleEntry(date: $0, data: data)
         }
@@ -146,8 +166,13 @@ struct TokenPaceEntryView : View {
         .padding(.vertical, family == .systemMedium ? 8 : 16)
         .foregroundColor(.primary)
         .overlay(alignment: .bottom) {
-            if let email = data?.accountEmail {
-                Text(verbatim: email)
+            if data?.accountEmail != nil || AccountSelection.remoteEnabled {
+                HStack(spacing: 4) {
+                    if AccountSelection.remoteEnabled {
+                        Button(intent: SwitchAccountIntent()) { Image(systemName: "chevron.left") }
+                            .buttonStyle(.plain).accessibilityLabel("Switch account")
+                    }
+                Text(verbatim: data?.accountEmail ?? "Quota unavailable")
                     .font(.system(size: family == .systemMedium ? 13 : 14, weight: .bold, design: .monospaced))
                     .foregroundStyle(.blue)
                     .lineLimit(1)
@@ -155,8 +180,13 @@ struct TokenPaceEntryView : View {
                     .truncationMode(.middle)
                     .privacySensitive()
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, family == .systemMedium ? 3 : 16)
+                    if AccountSelection.remoteEnabled {
+                        Button(intent: SwitchAccountIntent()) { Image(systemName: "chevron.right") }
+                            .buttonStyle(.plain).accessibilityLabel("Switch account")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, family == .systemMedium ? 3 : 16)
             }
         }
     }
