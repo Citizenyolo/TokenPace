@@ -4,6 +4,12 @@ Release entries retain their historical wording. For current behavior and explic
 corrections to older parsing/observation descriptions, see the
 [architecture audit notes](docs/architecture.md#documentation-audit-corrections).
 
+## [Unreleased]
+
+### Changed
+
+- Show green `Clean Window` for full weekly quota with no reset deadline.
+
 ## [1.3.0] - 2026-12-03
 
 ### Added
