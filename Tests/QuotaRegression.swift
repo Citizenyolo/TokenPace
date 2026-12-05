@@ -501,6 +501,9 @@ struct QuotaRegression {
         expect(!onlyRemote.canSwitch && onlyRemote.selected?.accountEmail == remote.accountEmail, "only available account remains visible")
         let noRemote = AccountViewState(local: local, remote: remote, remoteConfigured: false, preferRemote: true)
         expect(!noRemote.canSwitch && noRemote.selected?.accountEmail == local.accountEmail, "unconfigured remote cache is ignored")
+        expect(QuotaPolicy.isCleanWindow(remaining: 1, reset: QuotaPolicy.noResetTimestamp), "full quota with no reset is a clean window")
+        expect(!QuotaPolicy.isCleanWindow(remaining: 0.9999, reset: QuotaPolicy.noResetTimestamp), "rounded full quota is not a clean window")
+        expect(!QuotaPolicy.isCleanWindow(remaining: 1, reset: "2026-12-10T12:00:00Z"), "a concrete reset takes precedence over a clean window")
         print("Passed \(checks) production-code regression checks; no live CLI/network/widget access.")
     }
 }

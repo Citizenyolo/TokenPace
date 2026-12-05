@@ -231,7 +231,7 @@ struct TokenPaceEntryView : View {
             }
             let refreshInfo = if disabled {
                 ("Weekly limit reached", Color.red)
-            } else if duration == 5 * 3600, remaining == 1, reset == QuotaPolicy.noResetTimestamp {
+            } else if QuotaPolicy.isCleanWindow(remaining: remaining, reset: reset) {
                 ("Clean Window", Color.green)
             } else {
                 formatRefreshText(from: reset, currentDate: entry.date)

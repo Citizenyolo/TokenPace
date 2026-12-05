@@ -95,6 +95,10 @@ enum QuotaPolicy {
     static let fetchTimeout: TimeInterval = 30
     static let noResetTimestamp = "1970-01-01T00:00:00Z"
 
+    static func isCleanWindow(remaining: Double, reset: String) -> Bool {
+        remaining == 1 && reset == noResetTimestamp
+    }
+
     static func resetDate(_ value: String?) -> Date? {
         guard let value, value != noResetTimestamp else { return nil }
         let formatter = ISO8601DateFormatter()

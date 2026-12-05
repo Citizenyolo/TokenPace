@@ -52,9 +52,8 @@ SSH hosts or enumerate multiple accounts in one CLI session.
   Antigravity (Agy). It does **not** represent the separate Gemini chat allowance
   included with Google AI Pro.
 - **5 Hour Limit** and **Weekly Limit** show remaining quota. Their reset
-  countdowns come from Agy. A full five-hour bucket without a reset deadline
-  shows green `Clean Window`. A weekly bucket with the same placeholder shows
-  `Unknown reset time`. Neither placeholder has a pacing indicator.
+  countdowns come from Agy. A full five-hour or weekly bucket without a reset
+  deadline shows green `Clean Window` and has no pacing indicator.
 - **Pacing** compares remaining quota with an even allowance over the cycle:
   green above +2 percentage points, blue within ±2, red below −2, after rounding.
   It is not a measured tokens-per-minute burn rate or a time-left prediction.
