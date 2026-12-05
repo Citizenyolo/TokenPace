@@ -14,8 +14,8 @@ rejects the read. Fractions must be finite and between 0 and 1 inclusive.
 Active resets accept ISO 8601 with optional fractional seconds. At read time
 a reset must lie in the future and within the cycle duration plus 60 seconds.
 Agy can use the Unix epoch as an unknown reset for full quota. A fresh five-hour
-bucket in this state shows green `Clean Window`. A weekly bucket shows
-`Unknown reset time`. Epoch placeholders produce no countdown, pacing or
+bucket in this state shows green `Clean Window`. A weekly bucket does too.
+Epoch placeholders produce no countdown, pacing or
 reset-triggered poll. A concrete future reset shows the countdown at any fraction.
 
 A successful publication replaces the previous snapshot. Absent groups have
