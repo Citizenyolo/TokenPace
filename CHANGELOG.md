@@ -6,6 +6,11 @@ corrections to older parsing/observation descriptions, see the
 
 ## [Unreleased]
 
+### Fixed
+
+- Accept missing reset times for exactly full quota buckets so those responses
+  do not keep all quota groups stale.
+
 ### Changed
 
 - Show green `Clean Window` for full weekly quota with no reset deadline.

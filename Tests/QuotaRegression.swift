@@ -173,6 +173,22 @@ struct QuotaRegression {
         expect(cached.isFresh(at: date.addingTimeInterval(299)), "no-reset state survives cache roundtrip")
         expect(!cached.isFresh(at: date.addingTimeInterval(300)), "no-reset snapshot still ages stale")
 
+        for id in ["gemini-weekly", "gemini-5h", "3p-weekly", "3p-5h"] {
+            let fullWithoutReset = try editBucket(original, id: id) {
+                $0["remaining_fraction"] = 1.0; $0.removeValue(forKey: "reset_time")
+            }
+            let accepted = QuotaFetcher.parse(fullWithoutReset, fetchedAt: date)
+            expect(accepted?.isFresh(at: date) == true, "full bucket without a reset is accepted: \(id)")
+            let partialWithoutReset = try editBucket(fullWithoutReset, id: id) { $0["remaining_fraction"] = 0.9999 }
+            expect(QuotaFetcher.parse(partialWithoutReset, fetchedAt: date) == nil,
+                   "partially used bucket without a reset is rejected: \(id)")
+        }
+        let noWeekly = try editBucket(response, id: "3p-weekly") { $0.removeValue(forKey: "reset_time") }
+        let noClaudeResets = try editBucket(noWeekly, id: "3p-5h") { $0.removeValue(forKey: "reset_time") }
+        let observed = QuotaFetcher.parse(noClaudeResets, fetchedAt: date)
+        expect(observed?.gemini?.weeklyRemaining == 0.42 && observed?.claude?.weeklyReset == epoch
+               && observed?.claude?.fiveHourReset == epoch, "missing Claude reset fields preserve both groups")
+
         let partial = try editBucket(response, id: "3p-5h") { $0["remaining_fraction"] = 0.25 }
         expect(QuotaFetcher.parse(partial, fetchedAt: date) == nil, "partial quota requires a real reset")
         let expired = try editBucket(response, id: "3p-5h") {
