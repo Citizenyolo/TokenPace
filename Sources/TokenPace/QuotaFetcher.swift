@@ -131,7 +131,7 @@ struct QuotaFetcher {
                     }
                     if bucket.disabled == true {
                         guard bucket.id.hasSuffix("-5h") else { return reject("invalid disabled bucket") }
-                    } else if bucket.reset_time == nil {
+                    } else if bucket.reset_time == nil && fraction != 1 {
                         return reject("active bucket is missing reset time")
                     }
                     buckets[bucket.id] = bucket
@@ -139,17 +139,24 @@ struct QuotaFetcher {
             }
 
             guard !required.isEmpty, Set(buckets.keys) == required else { return reject("incomplete quota group") }
+            // The CLI can omit the deadline entirely for an exactly full bucket.
+            // Use the existing no-reset sentinel, never an invented future deadline.
+            func reset(_ bucket: UsageBucket?) -> String? {
+                guard let bucket else { return nil }
+                if bucket.disabled == true { return "" }
+                return bucket.reset_time ?? (bucket.remaining_fraction == 1 ? QuotaPolicy.noResetTimestamp : nil)
+            }
             let gemini5h = buckets["gemini-5h"]
             let claude5h = buckets["3p-5h"]
             let result = QuotaData(
                 geminiWeeklyRemaining: buckets["gemini-weekly"]?.remaining_fraction,
-                geminiWeeklyResetTime: buckets["gemini-weekly"]?.reset_time,
+                geminiWeeklyResetTime: reset(buckets["gemini-weekly"]),
                 gemini5hRemaining: gemini5h?.remaining_fraction,
-                gemini5hResetTime: gemini5h?.disabled == true ? "" : gemini5h?.reset_time,
+                gemini5hResetTime: reset(gemini5h),
                 claudeWeeklyRemaining: buckets["3p-weekly"]?.remaining_fraction,
-                claudeWeeklyResetTime: buckets["3p-weekly"]?.reset_time,
+                claudeWeeklyResetTime: reset(buckets["3p-weekly"]),
                 claude5hRemaining: claude5h?.remaining_fraction,
-                claude5hResetTime: claude5h?.disabled == true ? "" : claude5h?.reset_time,
+                claude5hResetTime: reset(claude5h),
                 fetchedAt: fetchedAt, producerRevision: QuotaBuildIdentity.revision,
                 gemini5hDisabled: gemini5h?.disabled, claude5hDisabled: claude5h?.disabled
             )
