@@ -1,107 +1,51 @@
 import Foundation
 
-// All methods are called on the main queue; fetch work alone runs off queue.
+// Called on the main queue. A fresh request written by the widget is the only fetch trigger.
 final class QuotaRefreshCoordinator {
-    private let fetch: (@escaping (QuotaData?) -> Void) -> Void
-    private let publish: (QuotaData) throws -> Void
+    private let files: QuotaRefreshFiles
     private let now: () -> Date
-    private(set) var running = false
-    private(set) var inFlight = false
-    private(set) var failures = 0
-    private var generation = 0
-    private var nextPoll = Date.distantFuture
-    private var retryAt: Date?
-    private var resetAt: Date?
-    private var eventAt: Date?
-    private var networkAvailable: Bool
-    private var networkGeneration = 0
+    private let fetch: (@escaping (QuotaFetchResult) -> Void) -> Void
+    private let didChange: () -> Void
+    private var inFlight = false
 
-    init(now: @escaping () -> Date = Date.init,
-         networkAvailable: Bool = true,
-         fetch: @escaping (@escaping (QuotaData?) -> Void) -> Void,
-         publish: @escaping (QuotaData) throws -> Void) {
+    init(files: QuotaRefreshFiles, now: @escaping () -> Date = Date.init,
+         fetch: @escaping (@escaping (QuotaFetchResult) -> Void) -> Void,
+         didChange: @escaping () -> Void) {
+        self.files = files
         self.now = now
-        self.networkAvailable = networkAvailable
         self.fetch = fetch
-        self.publish = publish
+        self.didChange = didChange
     }
 
-    func start() {
-        guard !running else { return }
-        running = true
-        nextPoll = now()
-        tick()
-    }
-
-    func stop() {
-        running = false
-        generation += 1
-        inFlight = false
-        failures = 0
-        retryAt = nil
-        resetAt = nil
-        eventAt = nil
-        nextPoll = .distantFuture
-    }
-
-    func activity() {
-        guard running else { return }
-        // Do not let continuous writes postpone the first event indefinitely.
-        if eventAt == nil { eventAt = now().addingTimeInterval(3) }
-    }
-
-    func connectivityChanged(available: Bool) {
-        guard networkAvailable != available else { return }
-        networkAvailable = available
-        networkGeneration += 1
-        guard available, running else { return }
-        // A real path recovery gets one immediate attempt, not a five-minute wait.
-        // Repeated identical path callbacks do not bypass retry backoff.
-        failures = 0
-        retryAt = nil
-        nextPoll = now()
-        tick()
-    }
-
-    func tick() {
-        guard running, networkAvailable, !inFlight else { return }
+    func consumeRequest(remoteHost: String? = nil) {
+        guard let request = files.takeRequest(), !inFlight,
+              request.remoteHost == remoteHost,
+              files.source == .local || remoteHost != nil else { return }
         let date = now()
-        if let retryAt {
-            guard date >= retryAt else { return }
-        } else {
-            guard date >= nextPoll || eventAt.map({ date >= $0 }) == true
-                    || resetAt.map({ date >= $0 }) == true else { return }
-        }
+        let age = date.timeIntervalSince(request.requestedAt)
+        guard (0..<10).contains(age),
+              let state = try? files.stateForRequest(), state.allowsRequest(at: date) else { return }
+        let previousFailure = state.failure
+        let pending = QuotaRefreshState(attemptedAt: date, inProgress: true, failure: previousFailure)
+        // Persist the attempt before contacting the service, including across relaunch.
+        guard (try? files.state.writeJSON(pending)) != nil else { return }
         inFlight = true
-        eventAt = nil
-        retryAt = nil
-        resetAt = nil
-        generation += 1
-        let id = generation
-        let networkID = networkGeneration
-        fetch { [weak self] data in
-            guard let self, self.running, self.generation == id else { return }
+        didChange()
+        fetch { [weak self] result in
+            guard let self else { return }
             self.inFlight = false
-            let completed = self.now()
-            // A response spanning a network loss cannot re-stamp the old quota.
-            // Keep the single-flight slot until that fetch actually completes.
-            guard self.networkAvailable else { return }
-            if self.networkGeneration != networkID {
-                self.nextPoll = completed
-                self.tick()
-                return
+            let failure: QuotaRefreshFailure?
+            switch result {
+            case .success(let data):
+                let fresh = data.isFresh(at: self.now())
+                let published = fresh && (try? self.files.quota.write(data)) != nil
+                failure = published ? nil : (previousFailure ?? QuotaRefreshFailure(.unavailable))
+            case .failure(let issue):
+                // An unrelated transient error cannot clear an existing account pause.
+                failure = issue.issue == .unavailable ? (previousFailure ?? issue) : issue
             }
-            if let data, data.isFresh(at: completed), (try? self.publish(data)) != nil {
-                self.failures = 0
-                self.retryAt = nil
-                self.nextPoll = completed.addingTimeInterval(QuotaPolicy.pollInterval)
-                self.resetAt = data.resetTimes.compactMap { QuotaPolicy.resetDate($0) }
-                    .min()?.addingTimeInterval(60)
-            } else {
-                self.failures += 1
-                let delay = min(10 * pow(2, Double(min(self.failures - 1, 5))), 300)
-                self.retryAt = completed.addingTimeInterval(delay)
-            }
+            try? self.files.state.writeJSON(QuotaRefreshState(attemptedAt: date, inProgress: false, failure: failure))
+            self.didChange()
         }
     }
 }

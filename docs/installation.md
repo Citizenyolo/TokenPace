@@ -27,19 +27,10 @@ cd TokenPace
 For an existing checkout, select the desired revision and run `./install.sh`.
 Builds without Git metadata use `unversioned`.
 
-Add **TokenPace** from the desktop or Notification Center widget gallery. The
-current extension provides a medium Gemini (Antigravity)-only widget and a large widget with
-both model groups. Choose the size in the macOS widget gallery or the existing
-widget's size menu. Its daemon starts at login through a
-per-user LaunchAgent; the main app has no visible Dock/menu bar controls.
-
-`Gemini Models` is the agentic Gemini quota reported by the Agy CLI. It is
-separate from, and does not display, the Gemini chat quota of Google AI Pro.
-
-Running the installer updates **the local installation**, replaces the existing
-app and restarts its processes. It is not a build-only check. To inspect the build
-without changing the installed app, follow the
-[build-only commands](../CONTRIBUTING.md#build-without-installing).
+Add **TokenPace** from the desktop or Notification Center widget gallery.
+Medium shows Gemini and large shows both model groups. The installer replaces the
+local build and restarts the per-user LaunchAgent, which starts at login.
+See [build without installing](../CONTRIBUTING.md#build-without-installing).
 
 ## Optional second account over SSH
 
@@ -70,22 +61,10 @@ host reachable using non-interactive SSH and the existing user account:
    launchctl kickstart -k "gui/$(id -u)/io.github.citizenyolo.TokenPaceDaemon"
    ```
 
-Each CLI's account is identified from its own successful quota read. The two
-sources refresh independently. Once both snapshots identify different accounts,
-the widget displays arrows; those arrows only change which cached snapshot is
-shown. A failed source keeps its last snapshot, which is marked stale as it ages.
-No account-switching or browser sign-in is initiated by the arrows. To disable
-the remote source, remove `accounts.json` and restart the daemon. If SSH or a
-CLI requires interactive authentication, fix that manually; the background
-refresh will not prompt for a password.
-
-## Installation sequence
-
-[install.sh](../install.sh) builds in private staging, stamps both targets with
-the source revision, clears extended attributes, ad-hoc signs, installs and
-registers the app, and restarts the per-user LaunchAgent. The host publishes
-quota into the extension container. See [staging checks](../CONTRIBUTING.md#isolated-checks).
-Notarized distribution requires separate packaging and signing.
+Select a source with the arrows and press the circular arrow in the top-right
+corner. The arrows only change the view and are hidden if both snapshots
+identify the same email. To disable SSH, remove `accounts.json` and restart
+the daemon.
 
 ## Troubleshooting and acceptance
 
@@ -97,18 +76,16 @@ Notarized distribution requires separate packaging and signing.
   keys or private data in public diagnostics.
 - **Daemon:** inspect `launchctl print "gui/$(id -u)/io.github.citizenyolo.TokenPaceDaemon"`.
 - **Old widget:** compare `TokenPaceSourceRevision` in both installed bundles
-  with `producerRevision` in each snapshot. Check snapshot age and WidgetKit
-  logs; redraw may be delayed. For size changes, increment both build versions
+  to the build you installed. `producerRevision` identifies the last read and
+  can differ until the next successful manual refresh. WidgetKit redraw may be delayed. For size changes, increment both build versions
   and verify the system descriptor; timeline refresh alone is insufficient.
-- **Network recovery:** follow the [installed test](validation/issue-2.md#repeatable-installed-test-protocol).
-  Local publication does not prove upstream freshness.
+- **Paused refresh:** resolve verification, permission or sign-in errors in Agy.
+  For rate limits, wait until the displayed deadline. A new press is required.
 
 ## Uninstall
 
-Unload the KeepAlive service before deleting its app so it cannot respawn. These
-commands remove the installed daemon and app; the optional final command removes
-cached widget data. Remove the visible widget from the desktop/Notification Center
-as well.
+Remove the widget from the desktop or Notification Center and unload the
+LaunchAgent before removing the app. Cache removal is optional.
 
 ```bash
 set -e

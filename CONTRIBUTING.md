@@ -45,8 +45,8 @@ See the [recorded registration pitfall](docs/validation/issue-2.md#build-registr
 before assuming a build leaves the widget gallery untouched. The
 project uses ad-hoc signing for local development. Keep target settings in
 `project.yml`, rather than only editing the generated Xcode project.
-The source revision is displayed in the widget footer after installation;
-`install.sh` also marks modified build inputs with a `-dirty` suffix.
+The source revision is stored in both bundles' Info.plist.
+`install.sh` marks modified build inputs with a `-dirty` suffix.
 
 ### Isolated checks
 
@@ -83,8 +83,8 @@ replaces `~/Applications/TokenPace.app`, registers the widget and restarts the
 background daemon. Use it when you intend to update the local installation,
 rather than as an isolated test command.
 
-The running application retrieves quota through the authenticated
-`~/.local/bin/agy --output-format json -p /usage` command. Runtime tests can
+Pressing the widget refresh button retrieves quota through the authenticated
+`~/.local/bin/agy --log-file /dev/stderr --output-format json -p /usage` command. Runtime tests can
 therefore contact the upstream service through Agy. Keep credentials and
 conversation content out of public logs, screenshots and pull requests.
 

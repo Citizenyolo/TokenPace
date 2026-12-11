@@ -69,11 +69,9 @@ struct QuotaRegression {
             expect(parsed.isFresh(at: date), "either group may disable its five-hour bucket")
             expect(parsed.resetTimes.count == 3, "disabled bucket cannot schedule a fictitious reset")
             expect(parsed.isFresh(at: date.addingTimeInterval(299)), "disabled bucket does not immediately expire snapshot")
-            expect(!parsed.isFresh(at: date.addingTimeInterval(300)), "disabled snapshot still ages stale")
+            expect(parsed.isFresh(at: date.addingTimeInterval(300)), "manual snapshot does not age stale after five minutes")
             let roundtrip = try JSONDecoder().decode(QuotaData.self, from: JSONEncoder().encode(parsed))
             expect(roundtrip == parsed && roundtrip.isFresh(at: date), "disabled state survives cache roundtrip")
-            expect(QuotaPolicy.timelineDates(for: parsed, now: date).contains(date.addingTimeInterval(300)),
-                   "disabled snapshot retains exact stale transition")
             let disabledWithExpiredReset = try editBucket(exhausted, id: "\(prefix)-5h") {
                 $0["reset_time"] = "2001-01-01T00:00:00Z"
             }
@@ -91,8 +89,8 @@ struct QuotaRegression {
                 let cached = try JSONDecoder().decode(QuotaData.self, from: JSONEncoder().encode(nonzeroParsed))
                 expect(cached == nonzeroParsed && cached.isFresh(at: date), "nonzero disabled cache stays valid")
                 expect(cached.resetTimes.count == 3 && cached.isFresh(at: date.addingTimeInterval(299))
-                       && !cached.isFresh(at: date.addingTimeInterval(300)),
-                       "nonzero disabled snapshot retains stale boundary and excludes irrelevant reset")
+                       && cached.isFresh(at: date.addingTimeInterval(300)),
+                       "nonzero disabled snapshot keeps active deadlines and excludes irrelevant reset")
                 let inconsistent = try editBucket(nonzeroDisabled, id: "\(prefix)-weekly") { $0["remaining_fraction"] = 0.1 }
                 expect(QuotaFetcher.parse(inconsistent, fetchedAt: date) == nil,
                        "nonzero disabled fraction still requires exhausted weekly")
@@ -120,26 +118,6 @@ struct QuotaRegression {
             let badWeeklyReset = try editBucket(exhausted, id: "\(prefix)-weekly") { $0.removeValue(forKey: "reset_time") }
             expect(QuotaFetcher.parse(badWeeklyReset, fetchedAt: date) == nil, "weekly reset remains mandatory")
 
-            var clock = date
-            var callbacks: [(QuotaData?) -> Void] = []
-            var published: [QuotaData] = []
-            let coordinator = QuotaRefreshCoordinator(now: { clock }, fetch: { callbacks.append($0) },
-                                                      publish: { published.append($0) })
-            coordinator.start(); callbacks.removeFirst()(parsed)
-            expect(published == [parsed] && coordinator.failures == 0, "disabled response publishes without backoff")
-            clock = date.addingTimeInterval(240); coordinator.tick()
-            expect(callbacks.count == 1, "disabled response preserves periodic polling")
-            let resetDisabled = try editBucket(exhausted, id: "\(prefix)-5h") { $0["remaining_fraction"] = 1.0 }
-            let resetParsed = QuotaFetcher.parse(resetDisabled, fetchedAt: clock)!
-            callbacks.removeFirst()(resetParsed)
-            expect(published == [parsed, resetParsed] && coordinator.failures == 0,
-                   "disabled fraction reset publishes without entering failure backoff")
-            clock = clock.addingTimeInterval(240); coordinator.tick()
-            let recovered = QuotaFetcher.parse(payload(at: clock), fetchedAt: clock)!
-            callbacks.removeFirst()(recovered)
-            expect(published == [parsed, resetParsed, recovered] && recovered.gemini5hDisabled != true && recovered.claude5hDisabled != true,
-                   "normal upstream response clears disabled state")
-            coordinator.stop()
         }
         let normal = QuotaFetcher.parse(payload(at: date), fetchedAt: date)!
         var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(normal)) as! [String: Any]
@@ -171,7 +149,7 @@ struct QuotaRegression {
                "epoch produces no reset countdown, pacing or refresh trigger")
         let cached = try JSONDecoder().decode(QuotaData.self, from: JSONEncoder().encode(data))
         expect(cached.isFresh(at: date.addingTimeInterval(299)), "no-reset state survives cache roundtrip")
-        expect(!cached.isFresh(at: date.addingTimeInterval(300)), "no-reset snapshot still ages stale")
+        expect(cached.isFresh(at: date.addingTimeInterval(300)), "no-reset snapshot has no synthetic expiry")
 
         for id in ["gemini-weekly", "gemini-5h", "3p-weekly", "3p-5h"] {
             let fullWithoutReset = try editBucket(original, id: id) {
@@ -211,24 +189,7 @@ struct QuotaRegression {
         let malformed = try editBucket(geminiOnly, id: "gemini-5h") { $0.removeValue(forKey: "reset_time") }
         expect(QuotaFetcher.parse(malformed, fetchedAt: date) == nil, "the only reported group still needs valid buckets")
 
-        var clock = date
-        var completions: [(QuotaData?) -> Void] = []
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = QuotaStore(fileURL: directory.appendingPathComponent("quota.json"))
-        try store.write(QuotaFetcher.parse(payload(at: date), fetchedAt: date)!)
-        let coordinator = QuotaRefreshCoordinator(now: { clock }, fetch: { completions.append($0) },
-                                                  publish: store.write)
-        coordinator.start()
-        completions.removeFirst()(gemini)
-        expect(store.read() == gemini && store.read()?.claude == nil && coordinator.failures == 0,
-               "publication replaces cached quotas for groups no longer reported")
-        clock = date.addingTimeInterval(QuotaPolicy.pollInterval)
-        coordinator.tick()
-        let restored = QuotaFetcher.parse(payload(at: clock), fetchedAt: clock)!
-        completions.removeFirst()(restored)
-        expect(store.read() == restored && store.read()?.claude != nil, "a group can return on the next poll")
-
+        let clock = date
         let formatter = ISO8601DateFormatter()
         let expiry = clock.addingTimeInterval(10)
         let shortReset = try editBucket(payload(at: clock), id: "3p-5h") {
@@ -237,6 +198,114 @@ struct QuotaRegression {
         let both = QuotaFetcher.parse(shortReset, fetchedAt: clock)!
         expect(both.isFresh(both.gemini!, at: expiry) && !both.isFresh(both.claude!, at: expiry),
                "the other group's reset does not mark displayed Gemini quota stale")
+    }
+
+    static func manualRefreshChecks(at date: Date, directory: URL, original: QuotaData) throws {
+        let local = QuotaRefreshFiles(directory: directory, source: .local)
+        let remote = QuotaRefreshFiles(directory: directory, source: .remote)
+        let host = "user@pi5"
+        var clock = date
+        var localCalls: [(QuotaFetchResult) -> Void] = []
+        var remoteCalls: [(QuotaFetchResult) -> Void] = []
+        func newLocal() -> QuotaRefreshCoordinator {
+            QuotaRefreshCoordinator(files: local, now: { clock }, fetch: { localCalls.append($0) }, didChange: {})
+        }
+        var coordinator = newLocal()
+        let other = QuotaRefreshCoordinator(files: remote, now: { clock }, fetch: { remoteCalls.append($0) }, didChange: {})
+
+        func pump(_ ticks: Int = 1) {
+            for _ in 0..<ticks {
+                coordinator.consumeRequest()
+                other.consumeRequest(remoteHost: host)
+            }
+        }
+        func tap(_ files: QuotaRefreshFiles, remoteHost: String? = nil, at when: Date? = nil) throws {
+            try files.enqueue(QuotaRefreshRequest(requestedAt: when ?? clock, remoteHost: remoteHost))
+            pump()
+        }
+        func state() -> QuotaRefreshState? { local.state.readJSON(QuotaRefreshState.self) }
+        try local.quota.write(original)
+        pump(200)
+        expect(localCalls.isEmpty && remoteCalls.isEmpty, "startup and repeated local queue inspection launch nothing")
+        try tap(remote, remoteHost: "other@pi5")
+        try tap(local, at: clock.addingTimeInterval(-11))
+        try tap(local, at: clock.addingTimeInterval(11))
+        expect(localCalls.isEmpty && remoteCalls.isEmpty, "wrong target and stale or future taps cannot launch")
+
+        try Data("unreadable state".utf8).write(to: local.state.fileURL)
+        try tap(local)
+        expect(localCalls.isEmpty, "corrupt refresh state fails closed")
+        try FileManager.default.removeItem(at: local.state.fileURL)
+
+        try local.requestRefresh(at: clock, remoteHost: nil)
+        pump()
+        try tap(local)
+        expect(localCalls.count == 1 && remoteCalls.isEmpty, "double tap starts one fetch for the selected source")
+        let validation = QuotaFetcher.classifyFailure(
+            stdout: #"{"error":{"code":403,"status":"PERMISSION_DENIED","reason":"VALIDATION_REQUIRED"}}"#,
+            stderr: "", now: clock)
+        expect(validation.issue == .verificationRequired, "specific verification takes precedence over 403")
+        localCalls.removeFirst()(.failure(validation))
+        expect(state()?.failure?.issue == .verificationRequired && local.quota.read() == original,
+               "verification state persists without replacing prior values")
+        coordinator = newLocal()
+        for _ in 0..<240 {
+            clock = clock.addingTimeInterval(30)
+            pump(4)
+        }
+        expect(localCalls.isEmpty && remoteCalls.isEmpty && state()?.failure?.issue == .verificationRequired,
+               "restart and hours of queue checks cannot retry a paused source")
+
+        try tap(remote, remoteHost: host)
+        expect(remoteCalls.count == 1 && localCalls.isEmpty, "local pause does not redirect or block remote manual refresh")
+        let remoteQuota = QuotaFetcher.parse(payload(at: clock), fetchedAt: clock)!
+        remoteCalls.removeFirst()(.success(remoteQuota))
+        expect(remote.quota.read() == remoteQuota && local.quota.read() == original, "sources store their quota independently")
+
+        try tap(local)
+        localCalls.removeFirst()(.failure(.init(.unavailable)))
+        expect(state()?.failure?.issue == .verificationRequired, "transient manual error preserves the known account pause")
+        clock = clock.addingTimeInterval(10)
+        try tap(local)
+        let denied = QuotaFetcher.classifyFailure(stdout: "", stderr: "HTTP/2 403 Forbidden", now: clock)
+        expect(denied.issue == .accessDenied, "generic 403 has a distinct state")
+        localCalls.removeFirst()(.failure(denied))
+        clock = clock.addingTimeInterval(10)
+        try tap(local)
+        let limited = QuotaFetcher.classifyFailure(stdout: "", stderr: "HTTP 429\nRetry-After: 120\n", now: clock)
+        let retryAt = clock.addingTimeInterval(120)
+        expect(limited.issue == .rateLimited && limited.retryAt == retryAt, "429 respects an explicit Retry-After")
+        expect(QuotaFetcher.classifyFailure(stdout: "", stderr: "HTTP 429", now: clock).retryAt
+               == clock.addingTimeInterval(1800), "429 without a deadline receives a local 30-minute cooldown")
+        let rateDate = DateFormatter()
+        rateDate.locale = Locale(identifier: "en_US_POSIX")
+        rateDate.timeZone = TimeZone(secondsFromGMT: 0)
+        rateDate.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        expect(QuotaFetcher.classifyFailure(stdout: "", stderr: "HTTP 429\nRetry-After: \(rateDate.string(from: retryAt))", now: clock).retryAt
+               == retryAt, "HTTP-date Retry-After is supported")
+        localCalls.removeFirst()(.failure(limited))
+        clock = retryAt.addingTimeInterval(-1)
+        coordinator = newLocal()
+        try local.requestRefresh(at: clock, remoteHost: nil)
+        expect(local.takeRequest() == nil, "widget request path does not queue a rate-limited tap")
+        try tap(local)
+        expect(localCalls.isEmpty, "restart and a manual tap cannot bypass rate limit")
+        clock = retryAt
+        pump(500)
+        expect(localCalls.isEmpty, "expiry does not run a queued or automatic retry")
+        try tap(local)
+        let partial = QuotaFetcher.parse(payload(at: clock, onlyGroup: "Gemini Models"), fetchedAt: clock)!
+        localCalls.removeFirst()(.success(partial))
+        expect(local.quota.read() == partial && state()?.failure == nil,
+               "one successful manual attempt clears the error and replaces absent quota groups")
+
+        clock = clock.addingTimeInterval(60)
+        try tap(local)
+        let future = QuotaFetcher.parse(payload(at: clock.addingTimeInterval(1)), fetchedAt: clock.addingTimeInterval(1))!
+        localCalls.removeFirst()(.success(future))
+        pump(100)
+        expect(localCalls.isEmpty && state()?.failure?.issue == .unavailable && local.quota.read() == partial,
+               "invalid reply preserves the snapshot and cannot schedule retries")
     }
 
     static func main() throws {
@@ -249,7 +318,7 @@ struct QuotaRegression {
         expect(data.gemini5hRemaining == 0.31 && data.claude5hRemaining == 0.13, "actual fractions preserved")
         expect(data.fetchedAt == date, "fetch time stamped")
         expect(data.isFresh(at: date.addingTimeInterval(299.999)), "fresh before boundary")
-        expect(!data.isFresh(at: date.addingTimeInterval(300)), "stale exactly at boundary")
+        expect(data.isFresh(at: date.addingTimeInterval(300)), "five minutes does not stale the manual snapshot")
         expect(!data.isFresh(at: date.addingTimeInterval(-1)), "future timestamp rejected")
         var invalid = data
         invalid.fetchedAt = nil
@@ -268,7 +337,8 @@ struct QuotaRegression {
         invalid.gemini5hResetTime = ISO8601DateFormatter().string(from: date.addingTimeInterval(10))
         expect(invalid.isFresh(at: date), "short reset accepted")
         expect(!invalid.isFresh(at: date.addingTimeInterval(10)), "expired reset suppresses pacing")
-        expect(QuotaPolicy.timelineDates(for: data, now: date.addingTimeInterval(17)).contains(date.addingTimeInterval(300)), "exact age transition scheduled")
+        let retry = date.addingTimeInterval(307)
+        expect(QuotaPolicy.timelineDates(for: data, transitions: [retry], now: date).contains(retry), "exact manual cooldown transition scheduled")
         expect(QuotaPolicy.timelineDates(for: invalid, now: date).contains(date.addingTimeInterval(10)), "exact reset transition scheduled")
         expect(QuotaPolicy.resetDate("2027-01-15T08:00:00.123Z") != nil, "fractional ISO reset")
         expect(QuotaPolicy.resetDate("2027-01-15T08:00:00Z") != nil, "whole second ISO reset")
@@ -297,126 +367,7 @@ struct QuotaRegression {
         expect(store.read() == nil, "malformed cache unavailable")
         try store.write(data)
 
-        var clock = date
-        var completions: [(QuotaData?) -> Void] = []
-        var publications = 0
-        var writeFails = false
-        let coordinator = QuotaRefreshCoordinator(now: { clock }, fetch: { completions.append($0) }, publish: {
-            if writeFails { throw CocoaError(.fileWriteNoPermission) }
-            try store.write($0); publications += 1
-        })
-        coordinator.start(); coordinator.start()
-        expect(completions.count == 1, "idempotent startup")
-        coordinator.activity(); clock = clock.addingTimeInterval(4); coordinator.tick()
-        expect(completions.count == 1, "single-flight event coordination")
-        completions.removeFirst()(data)
-        coordinator.tick()
-        expect(completions.count == 1, "in-flight event coalesced into followup")
-        completions.removeFirst()(nil)
-        expect(store.read() == data, "failure retains last actual quota")
-        for delay in [10.0, 20, 40, 80, 160, 300, 300] {
-            coordinator.activity()
-            clock = clock.addingTimeInterval(delay - 1)
-            coordinator.tick()
-            expect(completions.isEmpty, "events and polls must not bypass backoff")
-            clock = clock.addingTimeInterval(1); coordinator.tick()
-            expect(completions.count == 1, "bounded ongoing retry")
-            completions.removeFirst()(nil)
-        }
-        expect(!store.read()!.isFresh(at: clock), "offline retained cache becomes stale")
-        clock = clock.addingTimeInterval(300); coordinator.tick()
-        let recovered = QuotaFetcher.parse(payload(at: clock), fetchedAt: clock)!
-        completions.removeFirst()(recovered)
-        expect(coordinator.failures == 0 && store.read() == recovered, "recovery publishes actual fractions and resets backoff")
-        expect(store.read()!.claude5hRemaining == 0.13, "recovery never assumes 100 percent")
-        clock = clock.addingTimeInterval(239); coordinator.tick()
-        expect(completions.isEmpty, "no early polling")
-        clock = clock.addingTimeInterval(1); coordinator.tick()
-        expect(completions.count == 1, "240 second polling")
-        writeFails = true
-        completions.removeFirst()(QuotaFetcher.parse(payload(at: clock), fetchedAt: clock))
-        expect(coordinator.failures == 1 && publications == 2, "publication failure enters retry without success")
-        clock = clock.addingTimeInterval(10); coordinator.tick()
-        coordinator.stop(); coordinator.start()
-        expect(completions.count == 2, "restart permits new generation")
-        completions.removeFirst()(QuotaFetcher.parse(payload(at: clock), fetchedAt: clock))
-        expect(coordinator.inFlight && publications == 2, "late response rejected")
-        writeFails = false
-        completions.removeFirst()(QuotaFetcher.parse(payload(at: clock), fetchedAt: clock))
-        expect(!coordinator.inFlight && publications == 3, "new generation publishes")
-        coordinator.stop(); clock = clock.addingTimeInterval(1000); coordinator.activity(); coordinator.tick()
-        expect(completions.isEmpty, "shutdown cancels future work")
-
-        var resetClock = date
-        var resetCompletions: [(QuotaData?) -> Void] = []
-        var resetPublications = 0
-        let resetCoordinator = QuotaRefreshCoordinator(now: { resetClock },
-            fetch: { resetCompletions.append($0) }, publish: { _ in resetPublications += 1 })
-        resetCoordinator.start()
-        resetCompletions.removeFirst()(invalid)
-        resetClock = date.addingTimeInterval(69); resetCoordinator.tick()
-        expect(resetCompletions.isEmpty, "reset does not fetch before reset plus 60")
-        resetClock = date.addingTimeInterval(70); resetCoordinator.tick()
-        expect(resetCompletions.count == 1, "reset plus 60 preempts periodic refresh")
-        resetCompletions.removeFirst()(invalid)
-        expect(resetCoordinator.failures == 1 && resetPublications == 1, "expired response rejected")
-        resetClock = date.addingTimeInterval(80); resetCoordinator.tick()
-        var future = data; future.fetchedAt = resetClock.addingTimeInterval(1)
-        resetCompletions.removeFirst()(future)
-        expect(resetCoordinator.failures == 2 && resetPublications == 1, "future completion cannot publish")
-        resetCoordinator.stop()
-
-        // Production connectivity callbacks use this same coordinator; no host network changes.
-        var networkClock = date
-        var networkCompletions: [(QuotaData?) -> Void] = []
-        var networkPublished: [QuotaData] = []
-        let networkCoordinator = QuotaRefreshCoordinator(now: { networkClock }, networkAvailable: false,
-            fetch: { networkCompletions.append($0) }, publish: { networkPublished.append($0) })
-        networkCoordinator.start()
-        networkCoordinator.activity(); networkClock = date.addingTimeInterval(1000); networkCoordinator.tick()
-        expect(networkCompletions.isEmpty, "offline startup and activity do not launch CLI")
-        networkCoordinator.connectivityChanged(available: true)
-        expect(networkCompletions.count == 1, "first usable network path starts one fetch")
-        networkCompletions.removeFirst()(nil)
-        networkCoordinator.connectivityChanged(available: true); networkCoordinator.activity(); networkCoordinator.tick()
-        expect(networkCompletions.isEmpty, "duplicate path updates do not bypass failure backoff")
-        networkClock = networkClock.addingTimeInterval(9); networkCoordinator.tick()
-        expect(networkCompletions.isEmpty, "connectivity retry waits for deadline")
-        networkClock = networkClock.addingTimeInterval(1); networkCoordinator.tick()
-        expect(networkCompletions.count == 1, "connectivity retry runs at deadline")
-        let beforeLoss = QuotaFetcher.parse(payload(at: networkClock), fetchedAt: networkClock)!
-        networkCoordinator.connectivityChanged(available: false)
-        networkCoordinator.tick()
-        networkCoordinator.connectivityChanged(available: true)
-        expect(networkCompletions.count == 1, "reconnect does not overlap a still-running fetch")
-        networkCompletions.removeFirst()(beforeLoss)
-        expect(networkPublished.isEmpty && networkCompletions.count == 1,
-               "response spanning loss is discarded and one fresh followup starts")
-        var afterReconnect = beforeLoss; afterReconnect.gemini5hRemaining = 0.19
-        networkCompletions.removeFirst()(afterReconnect)
-        expect(networkPublished == [afterReconnect], "reconnect publishes actual returned quota")
-        networkClock = networkClock.addingTimeInterval(240); networkCoordinator.tick()
-        expect(networkCompletions.count == 1, "online periodic cadence preserved")
-        networkCoordinator.connectivityChanged(available: false)
-        networkCompletions.removeFirst()(QuotaFetcher.parse(payload(at: networkClock), fetchedAt: networkClock))
-        expect(networkPublished.count == 1, "late cached success while offline cannot renew freshness")
-        networkClock = networkClock.addingTimeInterval(700); networkCoordinator.activity(); networkCoordinator.tick()
-        expect(networkCompletions.isEmpty && !networkPublished.last!.isFresh(at: networkClock),
-               "prolonged outage ages last quota and does not poll CLI")
-        networkCoordinator.connectivityChanged(available: true)
-        expect(networkCompletions.count == 1, "recovery after prolonged outage is immediate")
-        networkCompletions.removeFirst()(nil)
-        networkCoordinator.connectivityChanged(available: false)
-        networkCoordinator.connectivityChanged(available: true)
-        expect(networkCompletions.count == 1, "real path transition preempts pending retry")
-        networkCompletions.removeFirst()(QuotaFetcher.parse(payload(at: networkClock), fetchedAt: networkClock))
-        expect(networkPublished.count == 2 && networkCoordinator.failures == 0, "recovery resets failures")
-        networkCoordinator.stop()
-        networkCoordinator.connectivityChanged(available: false)
-        networkCoordinator.connectivityChanged(available: true)
-        networkCoordinator.tick()
-        expect(networkCompletions.isEmpty, "connectivity changes after stop cannot start work")
-
+        try manualRefreshChecks(at: date, directory: directory, original: data)
         // Use a fake executable only; never invoke the installed CLI or live services.
         let executable = directory.appendingPathComponent("fake-agy")
         func script(_ contents: String) throws {
@@ -425,7 +376,7 @@ struct QuotaRegression {
         }
         let liveFixture = String(data: payload(at: Date()), encoding: .utf8)!
         try script("cat <<'JSON'\n" + liveFixture + "\nJSON\n")
-        let withoutIdentity = QuotaFetcher.fetchQuota(executable: executable)
+        let withoutIdentity = (try? QuotaFetcher.fetchQuota(executable: executable).get())
         expect(withoutIdentity?.gemini5hRemaining == 0.31, "production process success")
         expect(withoutIdentity?.accountEmail == nil, "missing identity leaves quota available")
 
@@ -439,7 +390,7 @@ struct QuotaRegression {
                 \(liveFixture)
                 JSON
                 """)
-            return QuotaFetcher.fetchQuota(executable: executable)
+            return (try? QuotaFetcher.fetchQuota(executable: executable).get())
         }
         let firstEmail = "first.account+work@example.com"
         let secondEmail = "second@example.net"
@@ -465,13 +416,29 @@ struct QuotaRegression {
         try store.write(withoutIdentity!)
         expect(store.read()?.accountEmail == nil, "a new response without an account clears the old label")
         try script("cat <<'JSON'\n" + liveFixture + "\nJSON\nexit 1\n")
-        expect(QuotaFetcher.fetchQuota(executable: executable) == nil, "nonzero exit cannot fabricate fresh data")
+        expect((try? QuotaFetcher.fetchQuota(executable: executable).get()) == nil, "nonzero exit cannot fabricate fresh data")
+        func fakeFailure(writing lines: String) throws -> QuotaRefreshFailure? {
+            try script("cat <<'ERROR' >&2\n" + lines + "\nERROR\nexit 1\n")
+            if case .failure(let failure) = QuotaFetcher.fetchQuota(executable: executable) {
+                return failure
+            }
+            return nil
+        }
+        let blocked = try fakeFailure(writing: "HTTP 403 PERMISSION_DENIED: VALIDATION_REQUIRED")
+        expect(blocked?.issue == .verificationRequired, "fake subprocess verification becomes a typed failure")
+        let forbidden = try fakeFailure(writing: "HTTP/2 403 Forbidden")
+        expect(forbidden?.issue == .accessDenied, "fake subprocess permission denial becomes a typed failure")
+        let waitStart = Date()
+        let throttled = try fakeFailure(writing: "HTTP 429\nRetry-After: 120")
+        expect(throttled?.issue == .rateLimited &&
+               (throttled?.retryAt?.timeIntervalSince(waitStart) ?? 0) >= 120,
+               "fake subprocess rate limit carries Retry-After")
         try script("exec /bin/sleep 5\n")
         let start = Date()
-        expect(QuotaFetcher.fetchQuota(executable: executable, timeout: 0.1) == nil, "hung process timeout")
+        expect((try? QuotaFetcher.fetchQuota(executable: executable, timeout: 0.1).get()) == nil, "hung process timeout")
         expect(Date().timeIntervalSince(start) < 2, "timeout bounded")
         try script("/usr/bin/yes x | /usr/bin/head -c 1500000\n")
-        expect(QuotaFetcher.fetchQuota(executable: executable, timeout: 2) == nil, "oversized output bounded without pipe deadlock")
+        expect((try? QuotaFetcher.fetchQuota(executable: executable, timeout: 2).get()) == nil, "oversized output bounded without pipe deadlock")
 
         try script("""
             /usr/bin/open -h 2>&1 | /usr/bin/grep -q 'Operation not permitted' || exit 1
@@ -479,11 +446,15 @@ struct QuotaRegression {
             \(liveFixture)
             JSON
             """)
-        expect(QuotaFetcher.fetchQuota(executable: executable, timeout: 2)?.gemini5hRemaining == 0.31,
+        expect((try? QuotaFetcher.fetchQuota(executable: executable, timeout: 2).get())?.gemini5hRemaining == 0.31,
                "the background profile denies the system browser opener")
         try script("printf 'Authentication required.\\n' >&2\nexec /bin/sleep 5\n")
         let authStart = Date()
-        expect(QuotaFetcher.fetchQuota(executable: executable, timeout: 3) == nil, "a sign-in prompt publishes no quota")
+        if case .failure(let issue) = QuotaFetcher.fetchQuota(executable: executable, timeout: 3) {
+            expect(issue.issue == .signInRequired, "a sign-in prompt produces a typed failure without publishing")
+        } else {
+            expect(false, "a sign-in prompt cannot publish")
+        }
         expect(Date().timeIntervalSince(authStart) < 1.5, "a sign-in request cancels the CLI before timeout")
 
         try script("read line || exit 1\ncat <<'JSON'\n" + liveFixture + "\nJSON\n")
@@ -493,7 +464,7 @@ struct QuotaRegression {
         dup2(hangingPipe.fileHandleForReading.fileDescriptor, STDIN_FILENO)
 
         let stdinStart = Date()
-        expect(QuotaFetcher.fetchQuota(executable: executable, timeout: 1) == nil, "interactive prompt does not hang (fast fail on /dev/null)")
+        expect((try? QuotaFetcher.fetchQuota(executable: executable, timeout: 1).get()) == nil, "interactive prompt does not hang (fast fail on /dev/null)")
         expect(Date().timeIntervalSince(stdinStart) < 0.8, "interactive process fails quickly without waiting")
 
         dup2(originalStdin, STDIN_FILENO)
@@ -508,13 +479,13 @@ struct QuotaRegression {
         let two = AccountViewState(local: local, remote: remote, remoteConfigured: true, preferRemote: true)
         expect(two.canSwitch && two.selected?.accountEmail == remote.accountEmail, "two accounts can switch to remote")
         let one = AccountViewState(local: local, remote: nil, remoteConfigured: true, preferRemote: true)
-        expect(!one.canSwitch && one.selected?.accountEmail == local.accountEmail, "one account hides arrows and selects local")
+        expect(!one.canSwitch && one.canSelectSource && one.selectedSource == .remote, "an empty configured source can be selected for its first manual refresh")
         remote.accountEmail = "FIRST@example.com"
         let duplicate = AccountViewState(local: local, remote: remote, remoteConfigured: true, preferRemote: true)
         expect(!duplicate.canSwitch && duplicate.selected?.accountEmail == local.accountEmail, "same account on both hosts hides arrows")
         remote.accountEmail = "second@example.com"
         let onlyRemote = AccountViewState(local: nil, remote: remote, remoteConfigured: true, preferRemote: false)
-        expect(!onlyRemote.canSwitch && onlyRemote.selected?.accountEmail == remote.accountEmail, "only available account remains visible")
+        expect(!onlyRemote.canSwitch && onlyRemote.canSelectSource && onlyRemote.selectedSource == .local, "the local source can still receive its first manual refresh")
         let noRemote = AccountViewState(local: local, remote: remote, remoteConfigured: false, preferRemote: true)
         expect(!noRemote.canSwitch && noRemote.selected?.accountEmail == local.accountEmail, "unconfigured remote cache is ignored")
         expect(QuotaPolicy.isCleanWindow(remaining: 1, reset: QuotaPolicy.noResetTimestamp), "full quota with no reset is a clean window")

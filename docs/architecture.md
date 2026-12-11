@@ -1,25 +1,22 @@
 # TokenPace architecture
 
-Updated 2026-12-03. See the [README](../README.md) for installation and widget use.
+Updated 2026-12-11. See the [README](../README.md) for installation and widget use.
 
 ## Data flow and storage
 
 1. The unsandboxed SwiftUI host runs as a LaunchAgent without a Dock icon, menu
    bar item or visible settings controls.
-2. It observes writes to the conversation directories in
-   `~/.gemini/antigravity-cli` and `~/.gemini/antigravity-ide`.
-   Activity triggers refreshes. The host does not read conversation content.
-3. The local coordinator invokes `~/.local/bin/agy --output-format json -p /usage`
-   with the existing CLI session. Agy may contact its upstream services.
-4. The host atomically replaces
-   `~/Library/Containers/io.github.citizenyolo.TokenPaceExtension/Data/Documents/quota.json`
-   and requests a timeline reload. The extension reads `Documents/quota.json`
-   relative to its container home. An optional independent coordinator invokes
-   the remote CLI via non-interactive SSH and writes `quota-remote.json`. Each
-   successful invocation must identify its account when the remote source is
-   configured. The widget shows arrows only for two distinct identified accounts;
-   switching reads the existing snapshots and does not start a network request.
-   See [second-account setup](installation.md#optional-second-account-over-ssh).
+2. The widget's refresh button writes a one-time request for its displayed
+   source. The host checks a local request file and accepts only a recent request.
+3. The coordinator invokes the authenticated local CLI with
+   `agy --log-file /dev/stderr --output-format json -p /usage`, or the remote CLI
+   via non-interactive SSH. Agy may contact its upstream services.
+4. The host atomically replaces the requested source's snapshot and requests a
+   widget redraw. The local snapshot is
+   `~/Library/Containers/io.github.citizenyolo.TokenPaceExtension/Data/Documents/quota.json`.
+   The optional remote snapshot is `quota-remote.json`. Both reads must identify
+   their account when the remote source is configured. The account arrows
+   change only which snapshot is shown. See [second-account setup](installation.md#optional-second-account-over-ssh).
 
 The owner-only cache stores reported quota pairs, `fetchedAt`, and optional
 `accountEmail` and `producerRevision`. Codable dates are seconds since 2001-01-01 UTC. File
@@ -45,18 +42,10 @@ reported cycle. See [the formula and thresholds](quota-data.md#pacing-calculatio
 
 ## Refresh behavior
 
-Each source has its own single-flight coordinator for startup, reset deadlines,
-periodic polling and network recovery. Local conversation activity triggers the
-local coordinator only. Background reads block macOS browser launch and
-stop on the Agy sign-in prompt. See [scheduling and failure handling](refresh.md).
-
-### Coordination and failure boundaries
-
-See [read and publication boundaries](refresh.md#coordination-and-failure-boundaries).
-
-### Why the timing values matter
-
-See [polling and freshness margins](refresh.md#why-the-timing-values-matter).
+Each source handles one manual refresh at a time. Startup, activity, network
+recovery and reset deadlines never trigger requests. Refresh failures persist
+per source and keep the last good snapshot. See [manual refresh and failure
+handling](refresh.md).
 
 ## Widget timelines and build identity
 
