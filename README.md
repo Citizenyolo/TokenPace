@@ -14,7 +14,6 @@ respective owners.
 Requirements: **macOS 14 (Sonoma) or newer**, full **Xcode** installed and selected
 for command-line builds, [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 (`brew install xcodegen`), and an authenticated Agy CLI at `~/.local/bin/agy`.
-The project supports Apple Silicon and Intel Macs.
 
 ```bash
 git clone https://github.com/Citizenyolo/TokenPace.git
@@ -26,8 +25,12 @@ This builds and ad-hoc signs the app and extension, installs to
 `~/Applications/TokenPace.app`, registers the widget and starts a login daemon.
 Then add **TokenPace** from the macOS desktop or Notification Center widget gallery.
 Choose **Medium** for Gemini (Antigravity) only, or **Large** for Gemini (Antigravity) and Claude.
-The commands above use current `main`; [v1.3.0](https://github.com/Citizenyolo/TokenPace/releases/tag/v1.3.0)
-is also available as source. No prebuilt or notarized app is included.
+For a versioned source install, check out [v1.4.0](https://github.com/Citizenyolo/TokenPace/releases/tag/v1.4.0)
+before running `./install.sh`. To upgrade an existing checkout, fetch the tag
+with `git fetch --tags`, then run `git checkout v1.4.0` and `./install.sh`.
+
+Version 1.4.0 reads quota only when you press the **top-right circular arrow**.
+Existing snapshots remain visible until a successful manual refresh.
 
 ## Optional second account
 

@@ -4,7 +4,7 @@ Release entries retain their historical wording. For current behavior and explic
 corrections to older parsing/observation descriptions, see the
 [architecture audit notes](docs/architecture.md#documentation-audit-corrections).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-11
 
 ### Added
 
