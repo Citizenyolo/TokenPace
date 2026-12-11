@@ -24,15 +24,10 @@ cd TokenPace
 
 This builds and ad-hoc signs the app and extension, installs to
 `~/Applications/TokenPace.app`, registers the widget and starts a login daemon.
-It replaces an existing TokenPace installation and restarts its processes.
 Then add **TokenPace** from the macOS desktop or Notification Center widget gallery.
 Choose **Medium** for Gemini (Antigravity) only, or **Large** for Gemini (Antigravity) and Claude.
 The commands above use current `main`; [v1.3.0](https://github.com/Citizenyolo/TokenPace/releases/tag/v1.3.0)
 is also available as source. No prebuilt or notarized app is included.
-
-See the [installation guide](docs/installation.md) for Xcode setup, installation
-steps, troubleshooting and uninstall commands. To build without installing,
-see [Contributing](CONTRIBUTING.md#build-without-installing).
 
 ## Optional second account
 
@@ -42,9 +37,7 @@ is configured manually. The arrows switch cached views without a query or accoun
 login. They also let you select a configured source for its first refresh. A
 single-account installation needs no additional configuration and shows no arrows.
 
-Follow the [second-account setup](docs/installation.md#optional-second-account-over-ssh)
-for requirements, configuration and troubleshooting. TokenPace does not discover
-SSH hosts or enumerate multiple accounts in one CLI session.
+See [second-account setup](docs/installation.md#optional-second-account-over-ssh).
 
 ## Read the widget
 
@@ -93,12 +86,9 @@ and the [security policy](SECURITY.md).
 | [Issue #2 validation](docs/validation/issue-2.md) | Dated evidence, tested revision, offline/reconnection protocol and unresolved upstream questions |
 | [Changelog](CHANGELOG.md) | Release history |
 
-[Issue #2](https://github.com/Citizenyolo/TokenPace/issues/2) was accepted and closed
-on **2026-10-09** for installed build `c8691cbf4168`: offline/reconnection and
-usage/pacing comparison with CodexBar passed. The implementation was also checked
-with 86 isolated regression checks, daemon/widget typechecks and an installer
-staging check. These checks run in [macOS CI](.github/workflows/macos-ci.yml);
-CI does not test the installed widget or call the live Agy service.
+[macOS CI](.github/workflows/macos-ci.yml) runs the isolated Swift and installer
+checks. See the [Issue #2 record](docs/validation/issue-2.md) for historical
+offline/reconnection testing.
 
 ## License
 

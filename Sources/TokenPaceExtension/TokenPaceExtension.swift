@@ -195,7 +195,8 @@ struct TokenPaceEntryView : View {
         .font(.system(size: family == .systemMedium ? 13 : 14, weight: .regular, design: .monospaced))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.horizontal, 16)
-        .padding(.vertical, family == .systemMedium ? 8 : 16)
+        .padding(.top, family == .systemMedium ? 3 : 16)
+        .padding(.bottom, family == .systemMedium ? 8 : 16)
         .foregroundColor(.primary)
         .overlay(alignment: .topTrailing) {
             Button(intent: RefreshQuotaIntent(source: entry.source)) {
@@ -249,7 +250,7 @@ struct TokenPaceEntryView : View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, family == .systemMedium ? 3 : 11)
+            .padding(.bottom, family == .systemMedium ? 2 : 11)
         }
     }
 
@@ -272,7 +273,7 @@ struct TokenPaceEntryView : View {
     }
 
     private func quotaSection(_ title: String, group: QuotaGroup?, data: QuotaData) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: family == .systemMedium ? 2 : 5) {
             if let group {
                 let fresh = data.isFresh(group, at: entry.date)
                 Text(fresh ? title : title + " · STALE").bold().underline().frame(maxWidth: .infinity, alignment: .center)
