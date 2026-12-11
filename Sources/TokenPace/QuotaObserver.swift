@@ -1,150 +1,57 @@
 import Foundation
-import AppKit
 import WidgetKit
-import Network
 
-class QuotaObserver: ObservableObject {
-    private var cliWatcher: DispatchSourceFileSystemObject?
-    private var ideWatcher: DispatchSourceFileSystemObject?
+final class QuotaObserver: ObservableObject {
     private var timer: Timer?
-    private var terminationObserver: NSObjectProtocol?
-    private var networkMonitor: NWPathMonitor?
-    private var monitorGeneration = 0
-    private lazy var coordinator = QuotaRefreshCoordinator(networkAvailable: false, fetch: { completion in
-        DispatchQueue.global(qos: .utility).async {
-            let data = QuotaFetcher.fetchQuota()
-            let config = RemoteAccountConfiguration.load()
-            let verified = config == nil || data?.accountEmail != nil
-            DispatchQueue.main.async { completion(verified ? data : nil) }
-        }
-    }, publish: { data in
-        guard let bundleID = Bundle.main.bundleIdentifier else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let file = home.appendingPathComponent("Library/Containers/\(bundleID)Extension/Data/Documents/quota.json")
-        try QuotaStore(fileURL: file).write(data)
-        WidgetCenter.shared.reloadAllTimelines()
-    })
+    private var coordinators: [QuotaSource: QuotaRefreshCoordinator] = [:]
+    private var remoteHost: String?
 
-    private lazy var remoteCoordinator = QuotaRefreshCoordinator(networkAvailable: false, fetch: { completion in
-        DispatchQueue.global(qos: .utility).async {
-            let data = RemoteAccountConfiguration.load().flatMap { QuotaFetcher.fetchRemote($0) }
-            DispatchQueue.main.async { completion(data) }
-        }
-    }, publish: { data in
-        guard let bundleID = Bundle.main.bundleIdentifier else { throw CocoaError(.fileNoSuchFile) }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let file = home.appendingPathComponent("Library/Containers/\(bundleID)Extension/Data/Documents/quota-remote.json")
-        try QuotaStore(fileURL: file).write(data)
-        WidgetCenter.shared.reloadAllTimelines()
-    })
-
-    init() { start() }
-
-    func start() {
-        guard timer == nil else { return }
-        prepareAccountCaches()
-        coordinator.connectivityChanged(available: false)
-        setupWatchers()
-        monitorGeneration += 1
-        let id = monitorGeneration
-        let monitor = NWPathMonitor()
-        networkMonitor = monitor
-        monitor.pathUpdateHandler = { [weak self] path in
-            let available = path.status == .satisfied
-            DispatchQueue.main.async {
-                guard let self, self.monitorGeneration == id, self.networkMonitor != nil else { return }
-                self.coordinator.connectivityChanged(available: available)
-                self.remoteCoordinator.connectivityChanged(available: available)
-            }
-        }
-        monitor.start(queue: DispatchQueue.global(qos: .utility))
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            self?.coordinator.tick()
-            if RemoteAccountConfiguration.load() != nil { self?.remoteCoordinator.tick() }
-        }
-        terminationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.stop() }
-        coordinator.start()
-        if RemoteAccountConfiguration.load() != nil { remoteCoordinator.start() }
-    }
-
-    func stop() {
-        coordinator.stop()
-        remoteCoordinator.stop()
-        monitorGeneration += 1
-        networkMonitor?.cancel()
-        networkMonitor = nil
-        timer?.invalidate()
-        timer = nil
-        cliWatcher?.cancel()
-        ideWatcher?.cancel()
-        cliWatcher = nil
-        ideWatcher = nil
-        if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
-        terminationObserver = nil
-    }
-
-    deinit {
-        networkMonitor?.cancel()
-        timer?.invalidate()
-        cliWatcher?.cancel()
-        ideWatcher?.cancel()
-        if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
-    }
-
-    private func prepareAccountCaches() {
+    init() {
         guard let bundleID = Bundle.main.bundleIdentifier else { return }
         let directory = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Containers/\(bundleID)Extension/Data/Documents")
-        let files = FileManager.default
-        try? files.createDirectory(at: directory, withIntermediateDirectories: true)
+        let config = RemoteAccountConfiguration.load()
         let marker = directory.appendingPathComponent("remote-enabled")
-        guard let config = RemoteAccountConfiguration.load() else {
-            try? files.removeItem(at: marker)
-            return
+        let previousHost = try? String(contentsOf: marker, encoding: .utf8)
+        if previousHost != config?.host {
+            QuotaRefreshFiles(directory: directory, source: .remote).clear()
         }
-        if (try? String(contentsOf: marker, encoding: .utf8)) != config.host {
-            try? files.removeItem(at: directory.appendingPathComponent("quota-remote.json"))
+        if let config {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? Data(config.host.utf8).write(to: marker, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
+        } else {
+            try? FileManager.default.removeItem(at: marker)
         }
-        // Never display an unlabelled snapshot in two-account mode.
-        for name in ["quota.json", "quota-remote.json"] {
-            let url = directory.appendingPathComponent(name)
-            if QuotaStore(fileURL: url).read()?.accountEmail == nil { try? files.removeItem(at: url) }
+        remoteHost = config?.host
+        for source in QuotaSource.allCases {
+            coordinators[source] = QuotaRefreshCoordinator(
+                files: QuotaRefreshFiles(directory: directory, source: source),
+                fetch: { completion in
+                    DispatchQueue.global(qos: .utility).async {
+                        let result: QuotaFetchResult
+                        if source == .remote {
+                            result = config.map { QuotaFetcher.fetchRemote($0) } ?? .failure(.init(.unavailable))
+                        } else {
+                            result = QuotaFetcher.fetchQuota()
+                        }
+                        let identified = result.flatMap { data -> QuotaFetchResult in
+                            if config != nil && data.accountEmail == nil { return .failure(.init(.accountUnverified)) }
+                            return .success(data)
+                        }
+                        DispatchQueue.main.async { completion(identified) }
+                    }
+                },
+                didChange: { WidgetCenter.shared.reloadAllTimelines() }
+            )
         }
-        try? Data(config.host.utf8).write(to: marker, options: .atomic)
-        try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
+        // This timer only checks local files. Starting or waking the app sends no request.
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.coordinators[.local]?.consumeRequest()
+            self.coordinators[.remote]?.consumeRequest(remoteHost: self.remoteHost)
+        }
     }
 
-    private func setupWatchers() {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let cliURL = home.appendingPathComponent(".gemini/antigravity-cli/conversations")
-        let ideURL = home.appendingPathComponent(".gemini/antigravity-ide/conversations")
-        
-        cliWatcher = createWatcher(for: cliURL)
-        ideWatcher = createWatcher(for: ideURL)
-    }
-    
-    private func createWatcher(for url: URL) -> DispatchSourceFileSystemObject? {
-        let fd = open(url.path, O_EVTONLY)
-        guard fd != -1 else { return nil }
-        
-        let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .global(qos: .background))
-        
-        watcher.setEventHandler { [weak self] in
-            DispatchQueue.main.async {
-                self?.coordinator.activity()
-            }
-        }
-        
-        watcher.setCancelHandler {
-            close(fd)
-        }
-        
-        watcher.resume()
-        return watcher
-    }
-    
+    deinit { timer?.invalidate() }
 }

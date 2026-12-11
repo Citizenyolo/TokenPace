@@ -70,14 +70,14 @@ host reachable using non-interactive SSH and the existing user account:
    launchctl kickstart -k "gui/$(id -u)/io.github.citizenyolo.TokenPaceDaemon"
    ```
 
-Each CLI's account is identified from its own successful quota read. The two
-sources refresh independently. Once both snapshots identify different accounts,
-the widget displays arrows; those arrows only change which cached snapshot is
-shown. A failed source keeps its last snapshot, which is marked stale as it ages.
-No account-switching or browser sign-in is initiated by the arrows. To disable
-the remote source, remove `accounts.json` and restart the daemon. If SSH or a
-CLI requires interactive authentication, fix that manually; the background
-refresh will not prompt for a password.
+Each CLI's account is identified from its own successful quota read. Select a
+source with the arrows and press the circular arrow in the top-right corner
+to read its quota. The source arrows only change the view, including before
+the first snapshot. They are hidden with no SSH source or when both snapshots
+identify the same email. A failed refresh retains its last snapshot. To
+disable the remote source, remove `accounts.json` and restart the daemon. If
+SSH or Agy requires authentication, complete that in Terminal before trying
+the refresh again.
 
 ## Installation sequence
 
@@ -97,11 +97,11 @@ Notarized distribution requires separate packaging and signing.
   keys or private data in public diagnostics.
 - **Daemon:** inspect `launchctl print "gui/$(id -u)/io.github.citizenyolo.TokenPaceDaemon"`.
 - **Old widget:** compare `TokenPaceSourceRevision` in both installed bundles
-  with `producerRevision` in each snapshot. Check snapshot age and WidgetKit
-  logs; redraw may be delayed. For size changes, increment both build versions
+  to the build you installed. `producerRevision` identifies the last read and
+  can differ until the next successful manual refresh. WidgetKit redraw may be delayed. For size changes, increment both build versions
   and verify the system descriptor; timeline refresh alone is insufficient.
-- **Network recovery:** follow the [installed test](validation/issue-2.md#repeatable-installed-test-protocol).
-  Local publication does not prove upstream freshness.
+- **Paused refresh:** resolve verification, permission or sign-in errors in Agy.
+  For rate limits, wait until the displayed deadline. A new press is required.
 
 ## Uninstall
 

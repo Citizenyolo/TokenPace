@@ -48,7 +48,6 @@ struct QuotaData: Codable, Equatable {
 
     func isFresh(_ group: QuotaGroup, at date: Date) -> Bool {
         guard let fetchedAt, fetchedAt <= date,
-              date.timeIntervalSince(fetchedAt) < QuotaPolicy.staleAfter,
               group.isValid(at: fetchedAt) else { return false }
         return group.resetTimes.allSatisfy { reset in
             reset == QuotaPolicy.noResetTimestamp || QuotaPolicy.resetDate(reset).map { $0 > date } == true
@@ -90,8 +89,6 @@ enum QuotaBuildIdentity {
 
 // A local successful read is not proof that the CLI contacted its upstream service.
 enum QuotaPolicy {
-    static let pollInterval: TimeInterval = 240
-    static let staleAfter: TimeInterval = 300
     static let fetchTimeout: TimeInterval = 30
     static let noResetTimestamp = "1970-01-01T00:00:00Z"
 
@@ -108,14 +105,11 @@ enum QuotaPolicy {
         return formatter.date(from: value)
     }
 
-    static func timelineDates(for data: QuotaData?, now: Date) -> [Date] {
+    static func timelineDates(for data: QuotaData?, transitions extra: [Date] = [], now: Date) -> [Date] {
         let end = now.addingTimeInterval(120 * 60)
         var dates = (0..<120).map { now.addingTimeInterval(Double($0) * 60) }
-        if let data {
-            let transitions = data.resetTimes.compactMap { resetDate($0) }
-                + (data.fetchedAt.map { [$0.addingTimeInterval(staleAfter)] } ?? [])
-            dates += transitions.filter { $0 > now && $0 <= end }
-        }
+        let resets = data?.resetTimes.compactMap { resetDate($0) } ?? []
+        dates += (resets + extra).filter { $0 > now && $0 <= end }
         return Array(Set(dates)).sorted()
     }
 }
@@ -123,12 +117,15 @@ enum QuotaPolicy {
 struct QuotaStore {
     let fileURL: URL
 
-    func read() -> QuotaData? {
+    func read() -> QuotaData? { readJSON(QuotaData.self) }
+    func write(_ data: QuotaData) throws { try writeJSON(data) }
+
+    func readJSON<T: Decodable>(_ type: T.Type) -> T? {
         guard let bytes = try? Data(contentsOf: fileURL) else { return nil }
-        return try? JSONDecoder().decode(QuotaData.self, from: bytes)
+        return try? JSONDecoder().decode(type, from: bytes)
     }
 
-    func write(_ data: QuotaData) throws {
+    func writeJSON<T: Encodable>(_ data: T) throws {
         let files = FileManager.default
         let parent = fileURL.deletingLastPathComponent()
         try files.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -202,8 +199,14 @@ struct AccountViewState {
         return first.caseInsensitiveCompare(second) != .orderedSame
     }
 
-    var selected: QuotaData? {
-        if canSwitch { return preferRemote ? remote : local }
-        return local ?? (remoteConfigured ? remote : nil)
+    // A configured source must be reachable before its first manual snapshot.
+    var canSelectSource: Bool {
+        remoteConfigured && (local?.accountEmail == nil || remote?.accountEmail == nil || canSwitch)
     }
+
+    var selectedSource: QuotaSource {
+        canSelectSource && preferRemote ? .remote : .local
+    }
+
+    var selected: QuotaData? { selectedSource == .remote ? remote : local }
 }

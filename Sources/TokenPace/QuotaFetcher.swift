@@ -22,21 +22,24 @@ struct QuotaFetcher {
         return nil
     }
 
-    static func fetchQuota() -> QuotaData? {
+    static func fetchQuota() -> QuotaFetchResult {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return fetchQuota(executable: home.appendingPathComponent(".local/bin/agy"))
     }
 
-    static func fetchQuota(executable: URL, timeout: TimeInterval = QuotaPolicy.fetchTimeout) -> QuotaData? {
+    static func fetchQuota(executable: URL, timeout: TimeInterval = QuotaPolicy.fetchTimeout) -> QuotaFetchResult {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         task.arguments = ["-p", backgroundProfile, executable.path, "--log-file", "/dev/stderr",
                           "--output-format", "json", "-p", "/usage"]
+        task.environment = ProcessInfo.processInfo.environment.merging(
+            ["AGY_CLI_DISABLE_AUTO_UPDATE": "true", "BROWSER": "/bin/false"], uniquingKeysWith: { _, value in value }
+        )
         return fetch(task: task, timeout: timeout)
     }
 
-    static func fetchRemote(_ config: RemoteAccountConfiguration) -> QuotaData? {
-        guard config.valid else { return nil }
+    static func fetchRemote(_ config: RemoteAccountConfiguration) -> QuotaFetchResult {
+        guard config.valid else { return .failure(.init(.unavailable)) }
         // Isolate browser launchers on the Pi and bound the remote process lifetime.
         let script = """
         set -eu
@@ -54,13 +57,10 @@ struct QuotaFetcher {
         task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         task.arguments = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", config.host,
                           "printf %s \(encoded) | base64 -d | bash"]
-        guard let data = fetch(task: task, timeout: 38),
-              data.accountEmail != nil else { return nil }
-        return data
+        return fetch(task: task, timeout: 38)
     }
 
-    private static func fetch(task: Process, timeout: TimeInterval) -> QuotaData? {
-
+    private static func fetch(task: Process, timeout: TimeInterval) -> QuotaFetchResult {
         // Agy writes the account to a diagnostic in the same process that reads quota.
         // Capture diagnostics in memory. Publish only the validated address and quota.
         let stdout = Pipe()
@@ -94,19 +94,66 @@ struct QuotaFetcher {
                 kill(task.processIdentifier, SIGKILL)
             }
             task.waitUntilExit()
-            guard !diagnostics.matched else { return reject("CLI authentication required") }
-            guard !output.overflow, !diagnostics.overflow else { return reject("CLI output exceeded limit") }
-            guard completed else { return reject("CLI timeout") }
-            guard task.terminationStatus == 0 else { return reject("CLI exited unsuccessfully") }
-            guard var quota = parse(output.data, fetchedAt: Date()) else { return nil }
+            guard !output.overflow, !diagnostics.overflow else { return failure(.init(.unavailable)) }
             let log = String(decoding: diagnostics.data, as: UTF8.self)
+            let outputText = String(decoding: output.data, as: UTF8.self)
+            let completedAt = Date()
+            if diagnostics.matched || !completed || task.terminationStatus != 0 {
+                return failure(classifyFailure(stdout: outputText, stderr: log, now: completedAt))
+            }
+            guard var quota = parse(output.data, fetchedAt: completedAt) else {
+                return failure(classifyFailure(stdout: outputText, stderr: log, now: completedAt))
+            }
             let accounts = Set(authenticatedAccount.matches(in: log, range: NSRange(log.startIndex..., in: log))
                 .compactMap { Range($0.range(at: 1), in: log).map { String(log[$0]) } })
             if accounts.count == 1 { quota.accountEmail = accounts.first }
-            return quota
+            return .success(quota)
         } catch {
-            return reject("CLI launch failed")
+            return failure(.init(.unavailable))
         }
+    }
+
+    private static func failure(_ failure: QuotaRefreshFailure) -> QuotaFetchResult {
+        logger.error("Quota refresh failed: \(failure.issue.rawValue, privacy: .public)")
+        return .failure(failure)
+    }
+
+    static func classifyFailure(stdout: String, stderr: String, now: Date) -> QuotaRefreshFailure {
+        let diagnostic = stdout + "\n" + stderr
+        func contains(_ pattern: String) -> Bool {
+            diagnostic.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+
+        if contains(#"\bVALIDATION_REQUIRED\b|verify your account to continue|please verify your account"#) {
+            return .init(.verificationRequired)
+        }
+        if contains(#"\bPERMISSION_DENIED\b|\b(?:HTTP(?:/[\d.]+)?|status|code)\b["\s:=]+403\b|\b403\s+(?:Forbidden|PERMISSION_DENIED)\b"#) {
+            return .init(.accessDenied)
+        }
+        if contains(#"\bRESOURCE_EXHAUSTED\b|\b(?:HTTP(?:/[\d.]+)?|status|code)\b["\s:=]+429\b|\b429\s+Too Many Requests\b"#) {
+            let retryAt = retryAfterDate(in: diagnostic, now: now) ?? now.addingTimeInterval(30 * 60)
+            return .init(.rateLimited, retryAt: retryAt)
+        }
+        if contains(#"(?m)^(?:error: )?(?:Authentication required[.!]?|Please sign in[.!]?|You are not logged into Antigravity[.!]?)[ \t\r]*$"#) {
+            return .init(.signInRequired)
+        }
+        return .init(.unavailable)
+    }
+
+    private static func retryAfterDate(in diagnostic: String, now: Date) -> Date? {
+        let pattern = #"(?i)\bretry-after["']?\s*[:=]\s*["']?([^"\r\n}]+)"#
+        let header = try! NSRegularExpression(pattern: pattern)
+        guard let match = header.firstMatch(in: diagnostic, range: NSRange(diagnostic.startIndex..., in: diagnostic)),
+              let range = Range(match.range(at: 1), in: diagnostic) else { return nil }
+        let value = diagnostic[range].trimmingCharacters(in: .whitespacesAndNewlines)
+        if let seconds = TimeInterval(value), seconds.isFinite, seconds >= 0 {
+            return now.addingTimeInterval(seconds)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter.date(from: value)
     }
 
     static func parse(_ data: Data, fetchedAt: Date) -> QuotaData? {

@@ -38,9 +38,9 @@ see [Contributing](CONTRIBUTING.md#build-without-installing).
 
 TokenPace can show one local Mac Agy session and one remote Agy session over
 SSH. It detects each session's account from the CLI; the remote SSH destination
-is configured manually. The arrows appear only for two different identified
-accounts and switch cached data without another query or account login. A
-single-account installation needs no additional configuration.
+is configured manually. The arrows switch cached views without a query or account
+login. They also let you select a configured source for its first refresh. A
+single-account installation needs no additional configuration and shows no arrows.
 
 Follow the [second-account setup](docs/installation.md#optional-second-account-over-ssh)
 for requirements, configuration and troubleshooting. TokenPace does not discover
@@ -57,17 +57,18 @@ SSH hosts or enumerate multiple accounts in one CLI session.
 - **Pacing** compares remaining quota with an even allowance over the cycle:
   green above +2 percentage points, blue within ±2, red below −2, after rounding.
   It is not a measured tokens-per-minute burn rate or a time-left prediction.
-- **Data stale** means the last successful local read is at least five minutes old
-  or a reset in that group has expired. Last known percentages remain visible
-  and pacing is hidden. Groups absent from a successful read show **Quota unavailable**.
-  Background reads use the existing Agy session. If it needs sign-in, open Agy
-  in Terminal to authenticate.
-- The email address at the bottom identifies the Google account Agy used for
-  the displayed quota. Stale quotas retain their original account. If Agy does
-  not provide an unambiguous account, the email is omitted.
-- Reads normally occur four minutes after a successful publication, with additional
-  startup, activity, reset and connectivity-recovery triggers. Failed reads use
-  bounded retries; a reset never fabricates fresh 100% quota.
+- Use the **circular arrow** in the top-right corner to refresh the selected
+  account. The widget shows the time of its last successful read. Startup, sleep
+  or wake, network changes, account navigation and quota resets send no requests.
+- **Data stale** means a reset indicated by the last read has expired or the
+  last data could not be dated or validated. The previous percentages remain
+  visible. Groups absent from a successful read show **Quota unavailable**.
+- A verification, permission or sign-in error pauses the selected account and
+  keeps its last snapshot. Resolve authentication in Agy before pressing refresh.
+  A rate-limit response blocks refresh until the indicated waiting time elapses.
+  The widget never retries on its own.
+- The email address identifies the account Agy used for the displayed quota.
+  If Agy cannot identify the account in single-account mode, the email is omitted.
 
 macOS controls WidgetKit redraw timing, so countdowns and stale/recovery changes
 can appear late. A new Agy response can move a reset deadline forward, even
@@ -76,8 +77,7 @@ to Agy's JSON format can break parsing. See [technical details and limits](docs/
 
 ## Privacy
 
-TokenPace watches conversation-directory write notifications **without reading
-conversation content**. It stores quota and the displayed account email in an
+TokenPace stores quota, the displayed account email and refresh state in an
 owner-only local cache. It delegates network quota retrieval to your authenticated
 Agy CLI; an optional second CLI is invoked over SSH. TokenPace itself has no HTTP client.
 See [data flow and storage](docs/architecture.md#data-flow-and-storage)

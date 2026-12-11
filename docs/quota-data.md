@@ -16,15 +16,13 @@ a reset must lie in the future and within the cycle duration plus 60 seconds.
 For full quota, Agy may use the Unix epoch or omit the reset. A missing reset is
 normalized to the same no-reset placeholder; partial quota still requires a reset. A fresh five-hour
 bucket in this state shows green `Clean Window`. A weekly bucket does too.
-Epoch placeholders produce no countdown, pacing or
-reset-triggered poll. A concrete future reset shows the countdown at any fraction.
+Epoch placeholders produce no countdown or pacing. A concrete future reset shows the countdown at any fraction.
 
 A successful publication replaces the previous snapshot. Absent groups have
 no stored values and display **Quota unavailable**, even if the previous
 account reported them. Old cache keys and values remain readable.
-A group is fresh when its read timestamp is within the last 300 seconds, its
-values were valid at that timestamp and its active reset deadlines remain in
-the future. When a group's reset expires, that group shows **STALE** with its
+A group is displayed as current while it has a valid read timestamp and its
+active reset deadlines remain in the future. The footer shows when it was read. When a group's reset expires, that group shows **STALE** with its
 last percentages and no pacing. A cache without a read timestamp cannot
 establish freshness. Resets never fabricate renewed allowance.
 
@@ -38,7 +36,7 @@ When weekly quota is zero, Agy may send the five-hour bucket with
 `disabled: true`, any finite fraction in [0, 1] and no applicable reset.
 The cache retains the fraction and optional `gemini5hDisabled` or
 `claude5hDisabled` flag. The reset is normalized to an empty string and excluded
-from scheduling. Older caches decode a missing flag as active. The widget shows
+from reset transitions. Older caches decode a missing flag as active. The widget shows
 `N/A`, an empty bar and **Weekly limit reached** in the five-hour row. The
 weekly bucket remains active with its own reset. Later responses can clear the
 disabled flag.

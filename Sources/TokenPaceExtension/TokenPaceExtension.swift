@@ -11,16 +11,42 @@ private enum AccountSelection {
         return AccountViewState(local: local, remote: remote, remoteConfigured: configured,
                                 preferRemote: UserDefaults.standard.bool(forKey: "showRemote"))
     }
-    static var remoteEnabled: Bool { state.canSwitch }
-    static var remote: Bool { remoteEnabled && UserDefaults.standard.bool(forKey: "showRemote") }
-    static func data() -> QuotaData? { state.selected }
+    static var remoteHost: String? {
+        try? String(contentsOf: directory.appendingPathComponent("remote-enabled"), encoding: .utf8)
+    }
 
+    static func entry(at date: Date, state: AccountViewState, refresh: QuotaRefreshState?) -> SimpleEntry {
+        SimpleEntry(date: date, data: state.selected, source: state.selectedSource,
+                    canSelectSource: state.canSelectSource, refresh: refresh)
+    }
 }
 
 struct SwitchAccountIntent: AppIntent {
     static var title: LocalizedStringResource = "Switch account"
     func perform() async throws -> some IntentResult {
-        UserDefaults.standard.set(!AccountSelection.remote, forKey: "showRemote")
+        let selection = AccountSelection.state
+        if selection.canSelectSource {
+            UserDefaults.standard.set(selection.selectedSource == .local, forKey: "showRemote")
+        }
+        return .result()
+    }
+}
+
+struct RefreshQuotaIntent: AppIntent {
+    static var title: LocalizedStringResource = "Refresh quota"
+    static var isDiscoverable: Bool = false
+
+    @Parameter(title: "Remote account")
+    var remote: Bool
+
+    init() {}
+    init(source: QuotaSource) { remote = source == .remote }
+
+    func perform() async throws -> some IntentResult {
+        let source: QuotaSource = remote ? .remote : .local
+        let host = remote ? AccountSelection.remoteHost : nil
+        let files = QuotaRefreshFiles(directory: AccountSelection.directory, source: source)
+        try files.requestRefresh(at: Date(), remoteHost: host)
         return .result()
     }
 }
@@ -37,25 +63,31 @@ struct Provider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (SimpleEntry) -> ()) {
-        let entry = context.isPreview ? placeholder(in: context)
-            : SimpleEntry(date: Date(), data: AccountSelection.data())
-        completion(entry)
+        if context.isPreview { completion(placeholder(in: context)); return }
+        let selection = AccountSelection.state
+        let refresh = QuotaRefreshFiles(directory: AccountSelection.directory, source: selection.selectedSource).state
+            .readJSON(QuotaRefreshState.self)
+        completion(AccountSelection.entry(at: Date(), state: selection, refresh: refresh))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> ()) {
-        let data = AccountSelection.data()
-        let entries = QuotaPolicy.timelineDates(for: data, now: Date()).map {
-            SimpleEntry(date: $0, data: data)
+        let selection = AccountSelection.state
+        let refresh = QuotaRefreshFiles(directory: AccountSelection.directory, source: selection.selectedSource).state
+            .readJSON(QuotaRefreshState.self)
+        let transitions = [refresh?.failure?.retryAt, refresh?.progressDeadline].compactMap { $0 }
+        let entries = QuotaPolicy.timelineDates(for: selection.selected, transitions: transitions, now: Date()).map {
+            AccountSelection.entry(at: $0, state: selection, refresh: refresh)
         }
-
-        let timeline = Timeline(entries: entries, policy: .atEnd)
-        completion(timeline)
+        completion(Timeline(entries: entries, policy: .atEnd))
     }
 }
 
 struct SimpleEntry: TimelineEntry {
     let date: Date
     let data: QuotaData?
+    var source: QuotaSource = .local
+    var canSelectSource = false
+    var refresh: QuotaRefreshState?
 }
 
 struct PacingIndicator: View {
@@ -157,7 +189,7 @@ struct TokenPaceEntryView : View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Quota unavailable. Waiting for valid update...")
+                Text("No quota snapshot yet").padding(.trailing, 24)
             }
         }
         .font(.system(size: family == .systemMedium ? 13 : 14, weight: .regular, design: .monospaced))
@@ -165,29 +197,77 @@ struct TokenPaceEntryView : View {
         .padding(.horizontal, 16)
         .padding(.vertical, family == .systemMedium ? 8 : 16)
         .foregroundColor(.primary)
+        .overlay(alignment: .topTrailing) {
+            Button(intent: RefreshQuotaIntent(source: entry.source)) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Refresh quota")
+            .disabled(entry.refresh?.isRefreshing(at: entry.date) == true
+                      || entry.refresh?.failure?.retryAt.map { $0 > entry.date } == true)
+            .padding(.top, family == .systemMedium ? 3 : 8)
+            .padding(.trailing, 8)
+        }
         .overlay(alignment: .bottom) {
-            if data?.accountEmail != nil || AccountSelection.remoteEnabled {
-                HStack(spacing: 4) {
-                    if AccountSelection.remoteEnabled {
-                        Button(intent: SwitchAccountIntent()) { Image(systemName: "chevron.left") }
-                            .buttonStyle(.plain).accessibilityLabel("Switch account")
+            VStack(spacing: 2) {
+                HStack(spacing: 5) {
+                    if let status = refreshStatus {
+                        Text(verbatim: status).foregroundStyle(.orange)
                     }
-                Text(verbatim: data?.accountEmail ?? "Quota unavailable")
-                    .font(.system(size: family == .systemMedium ? 13 : 14, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.blue)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.01)
-                    .truncationMode(.middle)
-                    .privacySensitive()
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    if AccountSelection.remoteEnabled {
-                        Button(intent: SwitchAccountIntent()) { Image(systemName: "chevron.right") }
-                            .buttonStyle(.plain).accessibilityLabel("Switch account")
+                    if let updated = data?.fetchedAt {
+                        Text("Read \(updated.formatted(.dateTime.month(.abbreviated).day().hour().minute().second()))")
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, family == .systemMedium ? 3 : 16)
+                .font(.system(size: 10, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+
+                if data?.accountEmail != nil || entry.canSelectSource {
+                    HStack(spacing: 4) {
+                        if entry.canSelectSource {
+                            Button(intent: SwitchAccountIntent()) { Image(systemName: "chevron.left") }
+                                .buttonStyle(.plain).accessibilityLabel("Switch account")
+                        }
+                        Text(verbatim: data?.accountEmail ?? (entry.source == .remote ? "Remote account" : "Local account"))
+                            .font(.system(size: family == .systemMedium ? 13 : 14, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.blue)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.01)
+                            .truncationMode(.middle)
+                            .privacySensitive()
+                            .frame(maxWidth: .infinity, alignment: .center)
+                        if entry.canSelectSource {
+                            Button(intent: SwitchAccountIntent()) { Image(systemName: "chevron.right") }
+                                .buttonStyle(.plain).accessibilityLabel("Switch account")
+                        }
+                    }
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.bottom, family == .systemMedium ? 3 : 11)
+        }
+    }
+
+    private var refreshStatus: String? {
+        guard let state = entry.refresh else { return nil }
+        if state.isRefreshing(at: entry.date) { return "Refreshing…" }
+        switch state.failure?.issue {
+        case .verificationRequired: return "Verification required – paused"
+        case .accessDenied: return "Access denied – paused"
+        case .signInRequired: return "Sign in required"
+        case .rateLimited:
+            if let retryAt = state.failure?.retryAt, retryAt > entry.date {
+                return "Rate limited until \(retryAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
+            }
+            return "Ready for manual retry"
+        case .accountUnverified: return "Account could not be verified"
+        case .unavailable: return "Refresh failed"
+        case nil: return state.inProgress ? "Refresh interrupted" : nil
         }
     }
 

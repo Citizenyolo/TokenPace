@@ -16,7 +16,6 @@ unsandboxed and publishes quota into the sandboxed widget's container. Relevant
 boundaries include the local CLI executable and authentication, installer/signing,
 container access and cached quota data. The owner-only cache can include the
 Google account email shown by the widget. TokenPace extracts it from the current
-Agy invocation and does not persist the raw CLI diagnostic stream. It observes
-directory write events
-without reading conversation content. See the
+Agy invocation and does not persist the raw CLI diagnostic stream. A read
+requires a manual request. The host never reads conversation directories. See the
 [data flow and storage guide](docs/architecture.md#data-flow-and-storage).

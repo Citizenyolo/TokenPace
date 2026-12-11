@@ -6,6 +6,12 @@ corrections to older parsing/observation descriptions, see the
 
 ## [Unreleased]
 
+### Added
+
+- Top-right manual refresh for the displayed account and a last-read timestamp.
+- Per-source refresh errors persist across restart. Rate limits block manual
+  requests until the CLI's deadline or a 30-minute fallback.
+
 ### Fixed
 
 - Accept missing reset times for exactly full quota buckets so those responses
@@ -13,6 +19,8 @@ corrections to older parsing/observation descriptions, see the
 
 ### Changed
 
+- Quota refresh is manual only. Startup, timeline changes, account navigation
+  and network recovery no longer send quota requests.
 - Show green `Clean Window` for full weekly quota with no reset deadline.
 
 ## [1.3.0] - 2026-12-03
