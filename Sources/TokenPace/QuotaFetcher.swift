@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import OSLog
+import CryptoKit
 
 struct QuotaFetcher {
     private static let logger = Logger(subsystem: "io.github.citizenyolo.TokenPace", category: "quota")
@@ -38,29 +39,130 @@ struct QuotaFetcher {
         return fetch(task: task, timeout: timeout)
     }
 
-    static func fetchRemote(_ config: RemoteAccountConfiguration) -> QuotaFetchResult {
-        guard config.valid else { return .failure(.init(.unavailable)) }
+    static func remoteScript(expected: String?) -> String {
+        let digest = expected.map {
+            SHA256.hash(data: Data($0.lowercased().utf8)).map { String(format: "%02x", $0) }.joined()
+        } ?? ""
         // Isolate browser launchers on the Pi and bound the remote process lifetime.
-        let script = """
+        return ##"""
         set -eu
         d=$(mktemp -d "${TMPDIR:-/tmp}/tokenpace.XXXXXXXX") || exit 1
         trap 'rm -rf "$d"' EXIT
-        printf '#!/bin/sh\\nexit 1\\n' > "$d/xdg-open"
+        printf '#!/bin/sh\nexit 1\n' > "$d/xdg-open"
         chmod 700 "$d/xdg-open"
         cp "$d/xdg-open" "$d/open"
         unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
         export PATH="$d:$PATH" BROWSER=/bin/false CI=true AGY_CLI_DISABLE_AUTO_UPDATE=true
-        timeout -k 2 25 "$HOME/.local/bin/agy" --log-file /dev/stderr --output-format json -p /usage
-        """
-        let encoded = Data(script.utf8).base64EncodedString()
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        task.arguments = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", config.host,
-                          "printf %s \(encoded) | base64 -d | bash"]
-        return fetch(task: task, timeout: 38)
+        timeout -k 2 25 /usr/bin/python3 -I - 2>/dev/null <<'PYTHON'
+        import email.utils, hashlib, json, os, re, selectors, subprocess
+
+        def read_cli():
+            cmd = [os.path.expanduser("~/.local/bin/agy"), "--log-file", "/dev/stderr",
+                   "--output-format", "json", "-p", "/usage"]
+            with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as proc, selectors.DefaultSelector() as streams:
+                out, log = bytearray(), bytearray()
+                streams.register(proc.stdout, selectors.EVENT_READ, out)
+                streams.register(proc.stderr, selectors.EVENT_READ, log)
+                try:
+                    while streams.get_map():
+                        for key, _ in streams.select():
+                            chunk = os.read(key.fd, 65536)
+                            if not chunk:
+                                streams.unregister(key.fileobj)
+                                continue
+                            key.data.extend(chunk)
+                            if len(key.data) > 1048576:
+                                raise ValueError()
+                            if b"Authentication required" in log:
+                                return 1, "", log.decode(errors="replace")
+                    return proc.wait(), out.decode(), log.decode(errors="replace")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+
+        def failure(text):
+            if re.search(r"VALIDATION_REQUIRED|verify your account to continue|please verify your account", text, re.I):
+                return {"error":"verificationRequired"}
+            if re.search(r"PERMISSION_DENIED|TOS_VIOLATION|\b403\b", text, re.I):
+                return {"error":"accessDenied"}
+            if re.search(r"RESOURCE_EXHAUSTED|\b429\b", text, re.I):
+                result = {"error":"rateLimited"}
+                match = re.search(r"""retry-after["']?\s*[:=]\s*["']?([^\n\r"}]+)""", text, re.I)
+                if match:
+                    value = match[1].strip()
+                    if re.fullmatch(r"[0-9]{1,10}", value):
+                        result["delay"] = int(value)
+                    else:
+                        try:
+                            result["retry"] = int(email.utils.parsedate_to_datetime(value).timestamp())
+                        except (ValueError, TypeError, OverflowError):
+                            pass
+                return result
+            if re.search(r"Authentication required|Please sign in|not logged into Antigravity", text, re.I):
+                return {"error":"signInRequired"}
+            return {"error":"unavailable"}
+
+        def response():
+            status, out, log = read_cli()
+            try:
+                if status:
+                    raise ValueError()
+                data = json.loads(out)
+                success = data["status"] == "SUCCESS" and data["command"]["name"] == "usage"
+                if not success:
+                    raise ValueError()
+                groups = []
+                for g in data["command"]["data"]["groups"]:
+                    if g["name"] not in ("Gemini Models", "Claude and GPT models"):
+                        continue
+                    buckets = []
+                    for item in g["buckets"]:
+                        if item["id"] not in ("gemini-weekly","gemini-5h","3p-weekly","3p-5h"):
+                            continue
+                        fraction = item["remaining_fraction"]
+                        if type(fraction) not in (int,float) or not 0 <= fraction <= 1:
+                            raise ValueError()
+                        b = {"id":item["id"], "remaining_fraction":fraction}
+                        if item.get("disabled") is True:
+                            b["disabled"] = True
+                        reset = item.get("reset_time")
+                        if reset is not None:
+                            if not re.fullmatch(r"[0-9T:.Z+-]{1,40}", reset):
+                                raise ValueError()
+                            b["reset_time"] = reset
+                        buckets.append(b)
+                    groups.append({"name":g["name"], "buckets":buckets})
+            except (ValueError, KeyError, TypeError):
+                return failure(out + "\n" + log)
+            accounts = set(re.findall(r"(?m)^I[0-9]{4} [0-9:.]+ +[0-9]+ server_oauth[.]go:[0-9]+\] OAuth: authenticated successfully as ([A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9-]+(?:[.][A-Za-z0-9-]+)+)[ \t]*\r?$", log))
+            if len(accounts) != 1:
+                return {"error":"accountUnverified"}
+            account = accounts.pop()
+            expected = "\##(digest)"
+            if expected and hashlib.sha256(account.lower().encode()).hexdigest() != expected:
+                return {"error":"accountUnverified"}
+            return {"email":account,"status":"SUCCESS","command":{"name":"usage","data":{"groups":groups}}}
+
+        try:
+            print(json.dumps(response(), allow_nan=False))
+        except Exception:
+            print('{"error":"unavailable"}')
+        PYTHON
+        """##
     }
 
-    private static func fetch(task: Process, timeout: TimeInterval) -> QuotaFetchResult {
+    static func fetchRemote(_ config: RemoteAccountConfiguration) -> QuotaFetchResult {
+        guard config.valid else { return .failure(.init(.unavailable)) }
+        let encoded = Data(remoteScript(expected: config.remoteEmail).utf8).base64EncodedString()
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        task.arguments = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=yes", "-a", config.host,
+                          "printf %s \(encoded) | base64 -d | bash"]
+        return fetch(task: task, timeout: 38, remote: true)
+    }
+
+    private static func fetch(task: Process, timeout: TimeInterval, remote: Bool = false) -> QuotaFetchResult {
         // Agy writes the account to a diagnostic in the same process that reads quota.
         // Capture diagnostics in memory. Publish only the validated address and quota.
         let stdout = Pipe()
@@ -98,6 +200,10 @@ struct QuotaFetcher {
             let log = String(decoding: diagnostics.data, as: UTF8.self)
             let outputText = String(decoding: output.data, as: UTF8.self)
             let completedAt = Date()
+            if remote {
+                guard completed, task.terminationStatus == 0 else { return failure(.init(.unavailable)) }
+                return decodeRemote(output.data, now: completedAt)
+            }
             if diagnostics.matched || !completed || task.terminationStatus != 0 {
                 return failure(classifyFailure(stdout: outputText, stderr: log, now: completedAt))
             }
@@ -111,6 +217,29 @@ struct QuotaFetcher {
         } catch {
             return failure(.init(.unavailable))
         }
+    }
+
+    static func decodeRemote(_ data: Data, now: Date) -> QuotaFetchResult {
+        struct Reply: Decodable {
+            let error: QuotaRefreshIssue?
+            let email: String?
+            let delay: Double?
+            let retry: Double?
+        }
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
+            return failure(.init(.unavailable))
+        }
+        if let issue = reply.error {
+            let retry = reply.retry.map { Date(timeIntervalSince1970: $0) }
+                ?? now.addingTimeInterval(reply.delay ?? 1800)
+            return failure(.init(issue, retryAt: issue == .rateLimited ? retry : nil))
+        }
+        guard var quota = parse(data, fetchedAt: now) else { return failure(.init(.unavailable)) }
+        guard let email = reply.email else {
+            return failure(.init(.accountUnverified))
+        }
+        quota.accountEmail = email
+        return .success(quota)
     }
 
     private static func failure(_ failure: QuotaRefreshFailure) -> QuotaFetchResult {

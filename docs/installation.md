@@ -40,7 +40,7 @@ host reachable using non-interactive SSH and the existing user account:
 
 1. Install and sign in to `~/.local/bin/agy` independently on the Mac and the
    remote host. The remote host also needs `bash`, `base64`, `timeout`, `mktemp`,
-   `chmod`, `cp` and `rm` on its standard PATH.
+   `chmod`, `cp` and `rm` on its standard PATH, plus Python 3.9+ at `/usr/bin/python3`.
 2. Set up SSH keys and host-key trust normally, then verify that
    `ssh -o BatchMode=yes user@host 'test -x "$HOME/.local/bin/agy"'` succeeds
    without prompts. Replace `user@host` with your own SSH destination. The
@@ -55,6 +55,14 @@ host reachable using non-interactive SSH and the existing user account:
      chmod 600 "$HOME/Library/Application Support/TokenPace/accounts.json")
    ```
 
+   To bind each source to a specific identity, include both email addresses in that private file.
+
+   ```json
+   {"host":"user@host","localEmail":"mac@example.org","remoteEmail":"pi@example.org"}
+   ```
+
+   Use distinct addresses. Once enabled, missing or broken pins block refresh. To intentionally return to unpinned mode, remove both fields and run `defaults delete io.github.citizenyolo.TokenPace requireAccountPins` before restarting. Never commit this file.
+
 4. Restart the existing daemon to load the configuration:
 
    ```bash
@@ -63,7 +71,7 @@ host reachable using non-interactive SSH and the existing user account:
 
 Select a source with the arrows and press the circular arrow in the top-right
 corner. The arrows only change the view and are hidden if both snapshots
-identify the same email. To disable SSH, remove `accounts.json` and restart
+identify the same email. To disable SSH, clear any pin requirement as above, remove `accounts.json` and restart
 the daemon.
 
 ## Troubleshooting and acceptance
