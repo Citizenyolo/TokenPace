@@ -6,13 +6,9 @@ See [architecture](architecture.md) for runtime behavior and
 ## Requirements
 
 - macOS **14.0 (Sonoma) or newer**; project supports Apple Silicon and Intel.
-- **Full Xcode**, first-launch setup completed and selected under Xcode Settings >
-  Locations > Command Line Tools. Standalone Command Line Tools do not supply
-  `xcodebuild`; see [Apple's selection guide](https://developer.apple.com/documentation/xcode/configuring-command-line-tools-settings).
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen); with Homebrew, run
-  `brew install xcodegen`.
-- An installed, authenticated Agy CLI executable at **`~/.local/bin/agy`**.
-  The daemon uses this exact path, not a shell alias or another executable on `PATH`.
+- Finish full Xcode setup and [select it for command-line builds](https://developer.apple.com/documentation/xcode/configuring-command-line-tools-settings).
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen) via `brew install xcodegen`.
+- Authenticated Agy executable at exactly `~/.local/bin/agy`.
 
 ## Install or update
 
@@ -34,18 +30,10 @@ See [build without installing](../CONTRIBUTING.md#build-without-installing).
 
 ## Optional second account over SSH
 
-Without this setup, TokenPace remains a single-account widget and has no account
-arrows. To track a second account, TokenPace needs one remote Linux-compatible
-host reachable using non-interactive SSH and the existing user account:
+The second source adds account arrows. For remote Linux reads:
 
-1. Install and sign in to `~/.local/bin/agy` independently on the Mac and the
-   remote host. The remote host also needs `bash`, `base64`, `timeout`, `mktemp`,
-   `chmod`, `cp` and `rm` on its standard PATH, plus Python 3.9+ at `/usr/bin/python3`.
-2. Set up SSH keys and host-key trust normally, then verify that
-   `ssh -o BatchMode=yes user@host 'test -x "$HOME/.local/bin/agy"'` succeeds
-   without prompts. Replace `user@host` with your own SSH destination. The
-   destination format is `user@host`, using letters, digits, dots, underscores
-   or hyphens; SSH aliases can be used as the host.
+1. Sign in separately using `~/.local/bin/agy` on each host. Remote requirements include Python 3.9+ at `/usr/bin/python3`, bash, base64, timeout, mktemp, chmod, cp and rm.
+2. Configure SSH keys and host trust. Verify `ssh -o BatchMode=yes user@host 'test -x "$HOME/.local/bin/agy"'` without prompts. Use letters, digits, dots, underscores or hyphens in the username and an SSH host or alias without underscores.
 3. Create `~/Library/Application Support/TokenPace/accounts.json` with owner-only
    permissions and your SSH destination, for example:
 
