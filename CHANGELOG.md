@@ -4,7 +4,7 @@ Release entries retain their historical wording. For current behavior and explic
 corrections to older parsing/observation descriptions, see the
 [architecture audit notes](docs/architecture.md#documentation-audit-corrections).
 
-## Unreleased
+## [1.4.1] - 2026-12-16
 
 - Added optional per-source account pins and remote quota filtering. SSH reads now require Python 3.9+ on the remote host. See [installation](docs/installation.md#optional-second-account-over-ssh).
 
