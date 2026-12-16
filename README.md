@@ -25,11 +25,11 @@ This builds and ad-hoc signs the app and extension, installs to
 `~/Applications/TokenPace.app`, registers the widget and starts a login daemon.
 Then add **TokenPace** from the macOS desktop or Notification Center widget gallery.
 Choose **Medium** for Gemini (Antigravity) only, or **Large** for Gemini (Antigravity) and Claude.
-For a versioned source install, check out [v1.4.0](https://github.com/Citizenyolo/TokenPace/releases/tag/v1.4.0)
+For a versioned source install, check out [v1.4.1](https://github.com/Citizenyolo/TokenPace/releases/tag/v1.4.1)
 before running `./install.sh`. To upgrade an existing checkout, fetch the tag
-with `git fetch --tags`, then run `git checkout v1.4.0` and `./install.sh`.
+with `git fetch --tags`, then run `git checkout v1.4.1` and `./install.sh`.
 
-Version 1.4.0 reads quota only when you press the **top-right circular arrow**.
+Version 1.4.1 reads quota only when you press the **top-right circular arrow**.
 Existing snapshots remain visible until a successful manual refresh.
 
 ## Optional second account
@@ -39,6 +39,8 @@ SSH. It detects each session's account from the CLI; the remote SSH destination
 is configured manually. The arrows switch cached views without a query or account
 login. They also let you select a configured source for its first refresh. A
 single-account installation needs no additional configuration and shows no arrows.
+Optional account pins bind each source to its expected email. Remote reads require
+Python 3.9+ on the SSH host and filter quota output before transmission.
 
 See [second-account setup](docs/installation.md#optional-second-account-over-ssh).
 

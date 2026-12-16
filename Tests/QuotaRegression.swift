@@ -395,6 +395,61 @@ struct QuotaRegression {
         let firstEmail = "first.account+work@example.com"
         let secondEmail = "second@example.net"
         let authPrefix = "I1202 09:00:46.752206       1 server_oauth.go:226] OAuth: authenticated successfully as "
+        let pins = RemoteAccountConfiguration(host: "user@pi5", localEmail: firstEmail, remoteEmail: secondEmail)
+        expect(pins.pinned && pins.accepts(firstEmail.uppercased(), source: .local), "local pin ignores case")
+        expect(pins.accepts(secondEmail, source: .remote), "remote pin")
+        expect(!pins.accepts(secondEmail, source: .local) && !pins.accepts(firstEmail, source: .remote), "reject swapped pins")
+        expect(!pins.accepts(nil, source: .local), "fail closed on absent identity")
+        expect(!RemoteAccountConfiguration(host: "a@b", localEmail: firstEmail, remoteEmail: firstEmail).pinned, "reject same identity")
+        expect(!RemoteAccountConfiguration(host: "-x@b").valid, "reject SSH option")
+        // Exercise the real remote filter with a disposable HOME and a fixture executable.
+        let fakeBin = directory.appendingPathComponent(".local/bin")
+        try FileManager.default.createDirectory(at: fakeBin, withIntermediateDirectories: true)
+        let fakeCLI = fakeBin.appendingPathComponent("agy")
+        func remote(_ lines: String, _ body: String, status: Int32 = 0) throws -> QuotaFetchResult {
+            let code = """
+            #!/bin/sh
+            cat <<'ERR' >&2
+            \(lines)
+            https://example.invalid/oauth?code=PRIVATE_CANARY
+            ERR
+            cat <<'JSON'
+            \(body)
+            JSON
+            exit \(status)
+            """
+            try code.write(to: fakeCLI, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeCLI.path)
+            let task = Process(), pipe = Pipe()
+            task.executableURL = URL(fileURLWithPath: "/bin/bash")
+            task.environment = ["HOME": directory.path, "PATH": "/usr/bin:/bin", "TMPDIR": directory.path]
+            let filter = QuotaFetcher.remoteScript(expected: secondEmail)
+                .replacingOccurrences(of: "timeout -k 2 25 /usr/bin/python3", with: "/usr/bin/python3")
+            task.arguments = ["-c", filter]
+            task.standardOutput = pipe
+            task.standardError = pipe
+            try task.run()
+            let reply = pipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            let text = String(decoding: reply, as: UTF8.self)
+            expect(task.terminationStatus == 0 && !text.contains("PRIVATE_CANARY") &&
+                   !text.contains("OAuth") && !text.contains(firstEmail), "no raw diagnostics or foreign identity")
+            return QuotaFetcher.decodeRemote(reply, now: date)
+        }
+        let noisy = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "\"status\":", with: "\"metadata\":\"PRIVATE_CANARY\",\"status\":")
+        let safe = try remote(authPrefix + secondEmail, noisy).get()
+        expect(safe.accountEmail == secondEmail && safe.gemini5hRemaining == 0.31, "filtered quota roundtrip")
+        for log in ["", authPrefix + firstEmail, authPrefix + firstEmail + "\n" + authPrefix + secondEmail] {
+            guard case .failure(let issue) = try remote(log, noisy) else { fatalError("accepted wrong identity") }
+            expect(issue.issue == .accountUnverified, "remote pin enforced before SSH return")
+        }
+        for (error, kind) in [("HTTP 429\nRetry-After: 80", QuotaRefreshIssue.rateLimited),
+                              ("403 VALIDATION_REQUIRED", .verificationRequired), ("TOS_VIOLATION", .accessDenied),
+                              ("Authentication required", .signInRequired), ("garbage", .unavailable)] {
+            guard case .failure(let issue) = try remote(error, "PRIVATE_CANARY", status: 1) else { fatalError("lost error") }
+            expect(issue.issue == kind, "remote error normalization")
+            if kind == .rateLimited { expect(issue.retryAt == date.addingTimeInterval(80), "remote backoff preserved") }
+        }
         let first = try fetchWithDiagnostics(authPrefix + firstEmail)!
         let second = try fetchWithDiagnostics(authPrefix + secondEmail)!
         expect(first.accountEmail == firstEmail && second.accountEmail == secondEmail,

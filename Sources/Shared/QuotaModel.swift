@@ -172,9 +172,25 @@ struct UsageBucket: Codable {
 // Optional private configuration; absent or invalid means legacy single-account mode.
 struct RemoteAccountConfiguration: Codable {
     let host: String
+    var localEmail: String? = nil
+    var remoteEmail: String? = nil
+
+    var pinned: Bool {
+        guard let localEmail, let remoteEmail else { return false }
+        let pattern = #"^[^\s@]+@[^\s@]+[.][^\s@]+$"#
+        return [localEmail, remoteEmail].allSatisfy {
+            $0.range(of: pattern, options: .regularExpression) != nil
+        } && localEmail.lowercased() != remoteEmail.lowercased()
+    }
+
+    func accepts(_ email: String?, source: QuotaSource) -> Bool {
+        guard let email, !email.isEmpty else { return false }
+        if localEmail == nil && remoteEmail == nil { return true }
+        return pinned && email.lowercased() == (source == .local ? localEmail : remoteEmail)?.lowercased()
+    }
 
     var valid: Bool {
-        host.range(of: #"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil
+        !host.hasPrefix("-") && host.range(of: #"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil
     }
 
     static func load() -> Self? {

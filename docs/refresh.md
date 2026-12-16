@@ -33,6 +33,15 @@ separately, with a 1 MiB cap per stream and a 30-second local process deadline.
 TokenPace accepts the account from an unambiguous authentication diagnostic in
 that same invocation. The CLI's `agy usage --json` on the tested 1.5.29 hosts
 returned quota without identity, so TokenPace uses the headless `/usage` path.
+The SSH command runs an inline Python filter on the remote host. Only known
+quota fields and the verified address, or a normalized error with optional
+retry timing, return from Agy. With [account pins](installation.md#optional-second-account-over-ssh)
+the remote filter checks a SHA-256 digest of the expected address. The Mac
+checks both identities again before publication. A mismatch retains the old
+snapshot. The check happens after the CLI request and cannot prevent that
+request from using an incorrectly signed-in account. There is no login or
+account switching logic in TokenPace.
+
 Raw CLI diagnostics and OAuth URLs stay out of app logs. Unified logs use
 subsystem `io.github.citizenyolo.TokenPace`, category `quota`.
 
